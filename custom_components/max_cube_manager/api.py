@@ -38,6 +38,9 @@ class MaxCubeApi:
             {"mode": mode},
         )
 
+    async def async_set_ha_devices(self, devices: dict[str, Any]) -> None:
+        await self._request("POST", "/api/devices", devices)
+
     async def _request(
         self,
         method: str,

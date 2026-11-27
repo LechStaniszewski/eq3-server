@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 
-from .cube_api import CubeMessageAPIServer
+from .cube_api import CubeMessageAPIServer, merge_radio_state
 
 
 class FakeCube:
@@ -111,6 +111,49 @@ class CubeMessageAPITests(unittest.TestCase):
 
         self.assertEqual(error.exception.code, 400)
         self.assertFalse(client.called)
+
+    def test_merge_radio_state_retains_last_rejection_across_success(self):
+        rejected = merge_radio_state(
+            None,
+            {
+                "duty_cycle": 100,
+                "status": 1,
+                "free_slots": 0,
+                "updated_at": 1000.0,
+                "last_error": "Cube rejected command",
+            },
+        )
+        self.assertEqual(rejected["last_error"], "Cube rejected command")
+        self.assertEqual(rejected["last_rejection_error"], "Cube rejected command")
+        self.assertEqual(rejected["last_rejection_at"], 1000.0)
+
+        accepted = merge_radio_state(
+            rejected,
+            {
+                "duty_cycle": 12,
+                "status": 0,
+                "free_slots": 30,
+                "updated_at": 1060.0,
+                "last_error": None,
+            },
+        )
+        self.assertIsNone(accepted["last_error"])
+        self.assertEqual(accepted["last_rejection_error"], "Cube rejected command")
+        self.assertEqual(accepted["last_rejection_at"], 1000.0)
+
+    def test_devices_endpoint_stores_and_exposes_ha_device_ids(self):
+        payload = {"cube": "cube-dev-1", "thermostats": {"19EF41": "therm-dev-1"}}
+        with self.request_json("/api/devices", "POST", payload) as response:
+            result = json.loads(response.read())
+
+        self.assertEqual(result, {"ha_devices": payload})
+
+        cube = FakeCube()
+        with patch("max_cube_manager.cube_api.CubeClient", return_value=cube):
+            with self.request_json("/api/state") as response:
+                state = json.loads(response.read())
+
+        self.assertEqual(state["ha_devices"], payload)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,23 @@ CUBE_MESSAGE_API_PORT = 62910
 _LOGGER = logging.getLogger(__name__)
 
 
+def merge_radio_state(
+    previous: Dict[str, Any] | None,
+    current: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Merge the latest Cube radio state while retaining the last rejection details."""
+    merged = dict(current)
+    if current.get("last_error"):
+        merged["last_rejection_error"] = current["last_error"]
+        merged["last_rejection_at"] = current.get("updated_at", time.time())
+    elif previous:
+        if "last_rejection_error" in previous:
+            merged["last_rejection_error"] = previous["last_rejection_error"]
+        if "last_rejection_at" in previous:
+            merged["last_rejection_at"] = previous["last_rejection_at"]
+    return merged
+
+
 class CubeMessageAPIHandler(BaseHTTPRequestHandler):
     server: "CubeMessageAPIServer"
 
@@ -65,9 +82,13 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
             with self.server.cube_lock:
                 with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
                     snapshot = cube.snapshot()
+                radio = self.server.get_radio_state()
+                ha_devices = self.server.get_ha_devices()
         except (CubeError, OSError) as exc:
             self._send_json(502, {"error": str(exc)})
             return
+        snapshot["radio"] = dict(radio) if radio is not None else None
+        snapshot["ha_devices"] = dict(ha_devices) if ha_devices is not None else None
         self._send_json(200, snapshot)
 
     def do_POST(self) -> None:
@@ -89,6 +110,26 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"reply": reply})
                 return
 
+            if path == "/api/devices":
+                data = self._read_json()
+                cube_id = data.get("cube")
+                if cube_id is not None and not isinstance(cube_id, str):
+                    raise ValueError("The cube field must be a string or null")
+                raw_thermostats = data.get("thermostats", {})
+                if not isinstance(raw_thermostats, dict) or not all(
+                    isinstance(k, str) and isinstance(v, str)
+                    for k, v in raw_thermostats.items()
+                ):
+                    raise ValueError("The thermostats field must map addresses to device IDs")
+                ha_devices = {
+                    "cube": cube_id,
+                    "thermostats": dict(raw_thermostats),
+                }
+                with self.server.cube_lock:
+                    self.server.record_ha_devices(ha_devices)
+                self._send_json(200, {"ha_devices": ha_devices})
+                return
+
             parts = path.strip("/").split("/")
             if len(parts) != 4 or parts[:2] != ["api", "thermostats"]:
                 self._send_json(404, {"error": "Not found"})
@@ -100,13 +141,18 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
             data = self._read_json()
             with self.server.cube_lock:
                 with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
-                    if action == "setpoint":
-                        result = cube.set_thermostat_temperature(
-                            address,
-                            data.get("temperature"),
-                        )
-                    elif action == "mode":
-                        result = cube.set_thermostat_mode(address, data.get("mode"))
+                    try:
+                        if action == "setpoint":
+                            result = cube.set_thermostat_temperature(
+                                address,
+                                data.get("temperature"),
+                            )
+                        elif action == "mode":
+                            result = cube.set_thermostat_mode(address, data.get("mode"))
+                    finally:
+                        radio_state = getattr(cube, "radio_state", None)
+                        if radio_state is not None:
+                            self.server.record_radio_state(radio_state)
             self._send_json(200, result)
         except ValueError as exc:
             if self.server.debug:
@@ -128,9 +174,42 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         cube_port: int,
         cube_lock,
         debug: bool = False,
+        get_radio_state=None,
+        set_radio_state=None,
+        get_ha_devices=None,
+        set_ha_devices=None,
     ) -> None:
         super().__init__(address, CubeMessageAPIHandler)
         self.cube_host = cube_host
         self.cube_port = cube_port
         self.cube_lock = cube_lock
         self.debug = debug
+        self.radio_state: Dict[str, Any] | None = None
+        self.ha_devices: Dict[str, Any] | None = None
+        self._get_radio_state = get_radio_state
+        self._set_radio_state = set_radio_state
+        self._get_ha_devices = get_ha_devices
+        self._set_ha_devices = set_ha_devices
+
+    def get_radio_state(self) -> Dict[str, Any] | None:
+        if self._get_radio_state is not None:
+            return self._get_radio_state()
+        return self.radio_state
+
+    def record_radio_state(self, state: Dict[str, Any]) -> None:
+        merged = merge_radio_state(self.get_radio_state(), state)
+        if self._set_radio_state is not None:
+            self._set_radio_state(merged)
+        else:
+            self.radio_state = merged
+
+    def get_ha_devices(self) -> Dict[str, Any] | None:
+        if self._get_ha_devices is not None:
+            return self._get_ha_devices()
+        return self.ha_devices
+
+    def record_ha_devices(self, devices: Dict[str, Any]) -> None:
+        if self._set_ha_devices is not None:
+            self._set_ha_devices(devices)
+        else:
+            self.ha_devices = dict(devices)

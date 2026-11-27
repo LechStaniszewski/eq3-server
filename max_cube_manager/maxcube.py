@@ -186,7 +186,7 @@ class CubeClient:
         self.pair_timeout = float(pair_timeout)
         self.sock: socket.socket | None = None
         self._file = None
-        self.info: Dict[str, str] = {}
+        self.info: Dict[str, Any] = {}
         self.rooms: Dict[int, Dict[str, Any]] = {}
         self.devices: Dict[str, Dict[str, Any]] = {}
         self.radio_state: Dict[str, Any] | None = None
@@ -253,11 +253,18 @@ class CubeClient:
         fields = payload.split(b",")
         if len(fields) < 3:
             raise CubeError("Malformed MAX! Cube hello response")
-        self.info.update({
+        info: Dict[str, Any] = {
             "serial": fields[0].decode("ascii", errors="replace"),
             "rf_address": fields[1].decode("ascii", errors="replace"),
             "firmware": fields[2].decode("ascii", errors="replace"),
-        })
+        }
+        if len(fields) >= 7:
+            try:
+                info["duty_cycle"] = int(fields[5], 16)
+                info["free_slots"] = int(fields[6], 16)
+            except ValueError:
+                pass
+        self.info.update(info)
 
     def _parse_metadata_part(self, payload: bytes) -> None:
         if not payload:
@@ -546,6 +553,7 @@ class CubeClient:
                 "status": status,
                 "free_slots": free_slots,
                 "updated_at": time.time(),
+                "last_error": None,
             }
             if status == 0:
                 return
@@ -556,11 +564,15 @@ class CubeClient:
                 if remaining > 0:
                     time.sleep(min(RADIO_QUEUE_RETRY_INTERVAL, remaining))
                     continue
-                raise CubeError(
+                message = (
                     f"Cube radio queue stayed full while sending {description} "
                     f"(response S:{response_text})"
                 )
-            raise CubeError(f"Cube rejected {description} (response S:{response_text})")
+                self.radio_state["last_error"] = message
+                raise CubeError(message)
+            message = f"Cube rejected {description} (response S:{response_text})"
+            self.radio_state["last_error"] = message
+            raise CubeError(message)
 
     def adjust_room_setpoint(
         self,

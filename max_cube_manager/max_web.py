@@ -13,10 +13,10 @@ from typing import Any, Callable, Dict, Sequence
 from urllib.parse import unquote, urlsplit
 
 if __package__:
-    from .cube_api import CUBE_MESSAGE_API_PORT, CubeMessageAPIServer
+    from .cube_api import CUBE_MESSAGE_API_PORT, CubeMessageAPIServer, merge_radio_state
     from .maxcube import CubeClient, CubeError, discover_cube, parse_schedule
 else:
-    from cube_api import CUBE_MESSAGE_API_PORT, CubeMessageAPIServer
+    from cube_api import CUBE_MESSAGE_API_PORT, CubeMessageAPIServer, merge_radio_state
     from maxcube import CubeClient, CubeError, discover_cube, parse_schedule
 
 
@@ -55,7 +55,10 @@ class HourlyAutoModeJob:
                     return callback(cube)
                 finally:
                     if cube.radio_state is not None:
-                        self.server.radio_state = dict(cube.radio_state)
+                        self.server.radio_state = merge_radio_state(
+                            self.server.radio_state,
+                            cube.radio_state,
+                        )
 
     def _switch_all_to_auto(self) -> None:
         self._run_cube_operation(
@@ -89,7 +92,8 @@ PAGE = r"""<!doctype html>
 header{padding:24px max(20px,calc((100vw - 1180px)/2));background:#14212a;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:20px}
 h1{font-size:23px;margin:0}h2{font-size:19px;margin:0 0 16px}h3{font-size:16px;margin:0 0 8px}.muted{color:var(--muted)}main{max-width:1180px;margin:auto;padding:22px}
 nav{display:flex;gap:8px;margin:0 0 20px}.tab,button{border:1px solid var(--line);border-radius:8px;background:#21323e;color:var(--text);padding:9px 13px;cursor:pointer;font:inherit}
-button:hover,.tab.active{border-color:var(--accent);color:var(--accent)}button.primary{background:#1e574f;border-color:#328f81}
+button:hover,.tab.active,.button-link:hover{border-color:var(--accent);color:var(--accent)}button.primary{background:#1e574f;border-color:#328f81}
+.button-link{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px 12px;background:#21323e;color:var(--text);font:inherit;text-decoration:none;cursor:pointer}.header-actions,.thermostat-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mode-button.active,.mode-button.active:hover{background:#1769d2;border-color:#5b9cff;color:#fff}
 input,select{background:#101a21;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:inherit;min-width:0}
 input:focus,select:focus,button:focus{outline:2px solid var(--accent);outline-offset:1px}
@@ -109,7 +113,7 @@ input:focus,select:focus,button:focus{outline:2px solid var(--accent);outline-of
 </style>
 </head>
 <body>
-<header><div><h1>MAX! Cube</h1><div class="muted" id="cube-status">Connecting…</div><div class="small" id="radio-status">Radio status not queried yet.</div></div><button id="refresh">Refresh</button></header>
+<header><div><h1>MAX! Cube</h1><div class="muted" id="cube-status">Connecting…</div><div class="small" id="radio-status">Radio status not queried yet.</div></div><div class="header-actions"><a id="cube-device-link" class="button-link hidden" target="_top" rel="noopener">Open Cube device</a><button id="refresh">Refresh</button></div></header>
 <main>
 <div id="global-status" class="status" role="status" aria-live="polite"></div>
 <section id="devices-view">
@@ -144,6 +148,7 @@ const $=id=>document.getElementById(id);
 function setStatus(message,error=false,warn=false){const node=$("global-status");node.textContent=message;node.className="status"+(error?" error":warn?" warn":"")}
 async function api(path,options={}){const requestUrl=new URL(path.replace(/^\/+/,""),document.baseURI);let response;try{response=await fetch(requestUrl,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}})}catch(error){throw new Error(`${requestUrl.pathname}: ${error.message}`)}const contentType=response.headers.get("Content-Type")||"unknown";let data;try{data=await response.json()}catch{throw new Error(`${requestUrl.pathname} returned non-JSON response (HTTP ${response.status}, content type ${contentType})`)}if(!response.ok)throw new Error(data.error||`${requestUrl.pathname} failed with HTTP ${response.status}`);return data}
 function button(text,action,kind=""){const node=document.createElement("button");node.type="button";node.textContent=text;if(kind)node.className=kind;node.addEventListener("click",action);return node}
+function deviceLink(deviceId,text="Open device"){const node=document.createElement("a");node.className="button-link";node.href=`/config/devices/device/${encodeURIComponent(deviceId)}`;node.target="_top";node.rel="noopener";node.textContent=text;return node}
 function addOption(select,value,label){const option=document.createElement("option");option.value=value;option.textContent=label;select.append(option)}
 function targetTemperature(device){const value=device.status?.target_temperature;return typeof value==="number"&&Number.isFinite(value)&&value>0?value:null}
 function roomTemperature(devices){const ordered=[...devices].sort((a,b)=>(b.type_code===3?1:0)-(a.type_code===3?1:0));for(const device of ordered){const value=targetTemperature(device);if(value!==null)return value}return null}
@@ -154,7 +159,7 @@ function temperatureText(value){return typeof value==="number"&&Number.isFinite(
 function changeButtons(roomId,target,devices,path){const controls=document.createElement("div");controls.className="setpoint-controls";const limits=roomLimits(devices);for(const [delta,label] of [[-0.5,"Decrease target temperature"],[0.5,"Increase target temperature"]]){const control=button(delta<0?"−":"+",()=>changeSetpoint(roomId,path,delta));control.setAttribute("aria-label",label);control.disabled=!roomId||target===null||busyRooms.has(roomId)||target+delta<limits.minimum||target+delta>limits.maximum;control.dataset.roomId=String(roomId);controls.append(control)}return controls}
 function optionsMenu(label){const details=document.createElement("details");details.className="menu";const summary=document.createElement("summary");summary.textContent="☰";summary.setAttribute("aria-label",`${label} options`);details.append(summary);const content=document.createElement("div");content.className="menu-content";details.append(content);details.addEventListener("toggle",()=>{if(details.open)for(const other of document.querySelectorAll("details.menu[open]"))if(other!==details)other.open=false});return{details,content}}
 document.addEventListener("click",event=>{if(event.target instanceof Element&&!event.target.closest("details.menu"))for(const menu of document.querySelectorAll("details.menu[open]"))menu.open=false});
-function renderThermostat(device){const card=document.createElement("article");card.className="thermostat-card";const head=document.createElement("div");head.className="thermostat-head";const heading=document.createElement("h3");heading.textContent=device.name||device.type||"Thermostat";head.append(heading);const menu=optionsMenu(`Thermostat ${device.address}`);const nameLabel=document.createElement("label");nameLabel.textContent="Thermostat name";const name=document.createElement("input");name.maxLength=32;name.value=device.name||"";name.setAttribute("aria-label",`Thermostat ${device.address} name`);name.placeholder="Thermostat name";const roomLabel=document.createElement("label");roomLabel.className="small";roomLabel.textContent="Room";const select=document.createElement("select");select.setAttribute("aria-label",`Room for thermostat ${device.address}`);addOption(select,"0","Unassigned");for(const item of state.rooms)addOption(select,item.id,item.name||`Room ${item.id}`);select.value=String(device.room_id||0);menu.content.append(nameLabel,name,button("Save name",()=>mutate(`/api/thermostats/${device.address}`,"PATCH",{name:name.value})),roomLabel,select,button("Move",()=>mutate(`/api/thermostats/${device.address}`,"PATCH",{room_id:Number(select.value)})),button("View / edit schedule",()=>openSchedule(device.address)));head.append(menu.details);card.append(head);const meta=document.createElement("div");meta.className="device-meta";meta.textContent=`${device.address} · ${device.serial||"serial unavailable"}`;card.append(meta);
+function renderThermostat(device){const card=document.createElement("article");card.className="thermostat-card";const head=document.createElement("div");head.className="thermostat-head";const heading=document.createElement("h3");heading.textContent=device.name||device.type||"Thermostat";head.append(heading);const menu=optionsMenu(`Thermostat ${device.address}`);const nameLabel=document.createElement("label");nameLabel.textContent="Thermostat name";const name=document.createElement("input");name.maxLength=32;name.value=device.name||"";name.setAttribute("aria-label",`Thermostat ${device.address} name`);name.placeholder="Thermostat name";const roomLabel=document.createElement("label");roomLabel.className="small";roomLabel.textContent="Room";const select=document.createElement("select");select.setAttribute("aria-label",`Room for thermostat ${device.address}`);addOption(select,"0","Unassigned");for(const item of state.rooms)addOption(select,item.id,item.name||`Room ${item.id}`);select.value=String(device.room_id||0);menu.content.append(nameLabel,name,button("Save name",()=>mutate(`/api/thermostats/${device.address}`,"PATCH",{name:name.value})),roomLabel,select,button("Move",()=>mutate(`/api/thermostats/${device.address}`,"PATCH",{room_id:Number(select.value)})),button("View / edit schedule",()=>openSchedule(device.address)));const actions=document.createElement("div");actions.className="thermostat-actions";const haDeviceId=state.ha_devices?.thermostats?.[device.address];if(typeof haDeviceId==="string"&&haDeviceId)actions.append(deviceLink(haDeviceId));actions.append(menu.details);head.append(actions);card.append(head);const meta=document.createElement("div");meta.className="device-meta";meta.textContent=`${device.address} · ${device.serial||"serial unavailable"}`;card.append(meta);
  const room=state.rooms.find(item=>item.id===device.room_id),members=room?state.thermostats.filter(item=>item.room_id===room.id):[],target=targetTemperature(device);const currentRow=document.createElement("div");currentRow.className="temperature-row";const currentLabel=document.createElement("span");currentLabel.className="temperature-label";currentLabel.textContent="Current";const currentValue=document.createElement("strong");currentValue.textContent=temperatureText(device.status?.current_temperature);currentRow.append(currentLabel,currentValue);card.append(currentRow);const targetRow=document.createElement("div");targetRow.className="temperature-row";const targetLabel=document.createElement("span");targetLabel.className="temperature-label";targetLabel.textContent="Target";const targetValue=document.createElement("strong");targetValue.textContent=temperatureText(target);targetRow.append(targetLabel,targetValue,changeButtons(device.room_id||0,target,members,`/api/thermostats/${device.address}/setpoint`));card.append(targetRow);const mode=device.status?.mode;const modeRow=document.createElement("div");modeRow.className="temperature-row";const modeLabel=document.createElement("span");modeLabel.className="temperature-label";modeLabel.textContent="Mode";const modes=document.createElement("div");modes.className="row";modes.append(modeButton("auto",mode,()=>changeMode(device.address,"auto")),modeButton("manual",mode,()=>changeMode(device.address,"manual")));for(const control of modes.children)control.disabled=target===null||busyModes.size>0;modeRow.append(modeLabel,modes);card.append(modeRow);const valveRow=document.createElement("div");valveRow.className="temperature-row";const valveLabel=document.createElement("span");valveLabel.className="temperature-label";valveLabel.textContent="Valve position";const valveValue=document.createElement("strong");const valve=device.status?.valve_position;valveValue.textContent=typeof valve==="number"&&Number.isFinite(valve)?`${valve}%`:"Not reported";valveRow.append(valveLabel,valveValue);card.append(valveRow);const note=document.createElement("div");note.className="small thermostat-note";note.textContent=room?`Manual target controls affect all thermostats in ${room.name||`Room ${room.id}`}.`:"Assign this thermostat to a room to adjust its target.";card.append(note);
  return card}
 function render(){const roomBox=$("rooms"),targetDevice=$("target-device");roomBox.replaceChildren();const selectedAddress=targetDevice.value||scheduleAddress;targetDevice.replaceChildren();
@@ -164,6 +169,7 @@ function render(){const roomBox=$("rooms"),targetDevice=$("target-device");roomB
  const unassigned=state.thermostats.filter(device=>!state.rooms.some(room=>room.id===device.room_id));if(unassigned.length){const card=document.createElement("article");card.className="card";const heading=document.createElement("h3");heading.textContent="Unassigned thermostats";card.append(heading);const devices=document.createElement("div");devices.className="room-devices";for(const device of unassigned)devices.append(renderThermostat(device));card.append(devices);roomBox.append(card)}
  if(!state.rooms.length&&!unassigned.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="No thermostats found.";roomBox.append(empty)}
  $("cube-status").textContent=`Cube ${state.cube?.serial||""} · ${state.host||""}`;
+ const cubeLink=$("cube-device-link"),cubeDeviceId=state.ha_devices?.cube;if(typeof cubeDeviceId==="string"&&cubeDeviceId){cubeLink.href=`/config/devices/device/${encodeURIComponent(cubeDeviceId)}`;cubeLink.classList.remove("hidden")}else{cubeLink.removeAttribute("href");cubeLink.classList.add("hidden")}
  renderRadioStatus(state.radio);
  const allMode=activeMode(state.thermostats);$("all-mode-auto").classList.toggle("active",allMode==="auto");$("all-mode-auto").setAttribute("aria-pressed",String(allMode==="auto"));$("all-mode-manual").classList.toggle("active",allMode==="manual");$("all-mode-manual").setAttribute("aria-pressed",String(allMode==="manual"));$("all-mode-auto").disabled=!state.thermostats.length||busyModes.size>0;$("all-mode-manual").disabled=!state.thermostats.length||busyModes.size>0;
  $("schedule-empty").classList.toggle("hidden",state.thermostats.length>0);$("apply-schedule").disabled=state.thermostats.length===0;$("schedule-days").classList.toggle("hidden",state.thermostats.length===0);
@@ -222,6 +228,7 @@ class CubeWebServer(ThreadingHTTPServer):
         self.debug = debug
         self.cube_lock = threading.Lock()
         self.radio_state: Dict[str, Any] | None = None
+        self.ha_devices: Dict[str, Any] | None = None
         self.auto_mode_enabled = auto_mode_enabled
         self.auto_mode_interval_seconds = auto_mode_interval_seconds
         self.auto_mode_job: HourlyAutoModeJob | None = None
@@ -319,7 +326,10 @@ class Handler(BaseHTTPRequestHandler):
                         result = callback(cube)
                     finally:
                         if cube.radio_state is not None:
-                            self.server.radio_state = dict(cube.radio_state)
+                            self.server.radio_state = merge_radio_state(
+                                self.server.radio_state,
+                                cube.radio_state,
+                            )
             except (CubeError, OSError):
                 if self.server.debug:
                     _LOGGER.debug(
@@ -349,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot = self._with_cube(lambda cube: cube.snapshot())
                 snapshot["host"] = self.server.cube_host
                 snapshot["radio"] = self.server.radio_state
+                snapshot["ha_devices"] = getattr(self.server, "ha_devices", None)
                 self._send_json(200, snapshot)
             except (CubeError, OSError) as exc:
                 self._send_json(502, {"error": str(exc)})
@@ -584,6 +595,10 @@ def main(
                 args.cube_port,
                 server.cube_lock,
                 debug=args.debug,
+                get_radio_state=lambda: server.radio_state,
+                set_radio_state=lambda state: setattr(server, "radio_state", dict(state)),
+                get_ha_devices=lambda: server.ha_devices,
+                set_ha_devices=lambda devices: setattr(server, "ha_devices", dict(devices)),
             )
     except (CubeError, OSError, ValueError) as exc:
         if message_api_server is not None:

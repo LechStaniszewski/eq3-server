@@ -1,0 +1,199 @@
+"""Diagnostic sensors for the MAX! Cube gateway device."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory, PERCENTAGE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from . import MaxCubeCoordinator
+from .const import DOMAIN
+
+
+def _format_timestamp(value: Any) -> str | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
+    return None
+
+
+def _int_value(mapping: dict[str, Any], key: str) -> int | None:
+    value = mapping.get(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _duty_cycle(data: dict[str, Any]) -> int | None:
+    cube = data.get("cube") or {}
+    radio = data.get("radio") or {}
+    value = _int_value(cube, "duty_cycle")
+    return value if value is not None else _int_value(radio, "duty_cycle")
+
+
+def _free_slots(data: dict[str, Any]) -> int | None:
+    cube = data.get("cube") or {}
+    radio = data.get("radio") or {}
+    value = _int_value(cube, "free_slots")
+    return value if value is not None else _int_value(radio, "free_slots")
+
+
+def _last_command_status(data: dict[str, Any]) -> str | None:
+    radio = data.get("radio") or {}
+    status = _int_value(radio, "status")
+    if status is None:
+        return None
+    return "accepted" if status == 0 else "rejected"
+
+
+def _last_command_error(data: dict[str, Any]) -> str | None:
+    radio = data.get("radio") or {}
+    error = radio.get("last_error")
+    if isinstance(error, str) and error:
+        return error[:255]
+    return None
+
+
+def _paired_thermostats(data: dict[str, Any]) -> int:
+    thermostats = data.get("thermostats")
+    return len(thermostats) if isinstance(thermostats, list) else 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class MaxCubeSensorDescription(SensorEntityDescription):
+    """Describe a diagnostic sensor on the MAX! Cube device."""
+
+    value_fn: Callable[[dict[str, Any]], Any]
+    attributes_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+
+def _command_status_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    radio = data.get("radio") or {}
+    attrs: dict[str, Any] = {}
+    updated_at = _format_timestamp(radio.get("updated_at"))
+    if updated_at is not None:
+        attrs["updated_at"] = updated_at
+    return attrs
+
+
+def _command_error_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    radio = data.get("radio") or {}
+    attrs: dict[str, Any] = {}
+    for key in ("last_error", "last_rejection_error"):
+        value = radio.get(key)
+        if isinstance(value, str) and value:
+            attrs[key] = value
+    for key in ("last_rejection_at", "updated_at"):
+        formatted = _format_timestamp(radio.get(key))
+        if formatted is not None:
+            attrs[key] = formatted
+    return attrs
+
+
+CUBE_SENSORS: tuple[MaxCubeSensorDescription, ...] = (
+    MaxCubeSensorDescription(
+        key="duty_cycle",
+        name="Duty cycle",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:radio-tower",
+        value_fn=_duty_cycle,
+    ),
+    MaxCubeSensorDescription(
+        key="free_slots",
+        name="Queue free slots",
+        native_unit_of_measurement="slots",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:tray-full",
+        value_fn=_free_slots,
+    ),
+    MaxCubeSensorDescription(
+        key="last_command_status",
+        name="Last command status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["accepted", "rejected"],
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:swap-horizontal",
+        value_fn=_last_command_status,
+        attributes_fn=_command_status_attributes,
+    ),
+    MaxCubeSensorDescription(
+        key="last_command_rejection_error",
+        name="Last command rejection error",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:alert-circle-outline",
+        value_fn=_last_command_error,
+        attributes_fn=_command_error_attributes,
+    ),
+    MaxCubeSensorDescription(
+        key="paired_thermostats",
+        name="Paired thermostats",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:thermostat",
+        value_fn=_paired_thermostats,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator: MaxCubeCoordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(
+        MaxCubeSensor(coordinator, description) for description in CUBE_SENSORS
+    )
+
+
+class MaxCubeSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEntity):
+    """Diagnostic sensor for the MAX! Cube gateway."""
+
+    _attr_has_entity_name = True
+    entity_description: MaxCubeSensorDescription
+
+    def __init__(
+        self,
+        coordinator: MaxCubeCoordinator,
+        description: MaxCubeSensorDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.serial}_{description.key}"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        cube = (self.coordinator.data or {}).get("cube") or {}
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.serial)},
+            name=f"MAX! Cube {self.coordinator.serial}",
+            manufacturer="eQ-3",
+            model="MAX! Cube LAN Gateway",
+            serial_number=self.coordinator.serial,
+            sw_version=cube.get("firmware"),
+        )
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(self.coordinator.data or {})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.attributes_fn is None:
+            return None
+        return self.entity_description.attributes_fn(self.coordinator.data or {})

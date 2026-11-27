@@ -414,5 +414,33 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(cube.applied, ["111111"])
 
 
+class CubeHelloAndRadioTests(unittest.TestCase):
+    def test_parse_hello_extracts_duty_cycle_and_free_slots(self):
+        cube = MemoryCubeClient()
+        cube._parse_hello(b"NEQ1234567,05a017,0113,00000000,7292e6f1,0a,32,100712,130d,03,0000")
+
+        self.assertEqual(cube.info["serial"], "NEQ1234567")
+        self.assertEqual(cube.info["rf_address"], "05a017")
+        self.assertEqual(cube.info["firmware"], "0113")
+        self.assertEqual(cube.info["duty_cycle"], 10)
+        self.assertEqual(cube.info["free_slots"], 50)
+
+    def test_radio_state_records_and_clears_last_error(self):
+        cube = MemoryCubeClient()
+        cube._wait_for = Mock(return_value=b"64,1,05")
+        with self.assertRaises(CubeError):
+            cube._send_radio_command(b"packet", "test command")
+
+        self.assertEqual(cube.radio_state["duty_cycle"], 100)
+        self.assertEqual(cube.radio_state["status"], 1)
+        self.assertEqual(cube.radio_state["free_slots"], 5)
+        self.assertIn("Cube rejected test command", cube.radio_state["last_error"])
+
+        cube._wait_for = Mock(return_value=b"10,0,20")
+        cube._send_radio_command(b"packet", "test command")
+        self.assertEqual(cube.radio_state["status"], 0)
+        self.assertIsNone(cube.radio_state["last_error"])
+
+
 if __name__ == "__main__":
     unittest.main()
