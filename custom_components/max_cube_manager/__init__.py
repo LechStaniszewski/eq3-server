@@ -17,6 +17,8 @@ from .api import MaxCubeApi, MaxCubeApiError
 from .const import DOMAIN, PLATFORMS, UPDATE_INTERVAL
 from .naming import thermostat_names
 
+_LOGGER = logging.getLogger(__name__)
+
 
 class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
     """Fetch thermostat states from the MAX! Cube Manager app."""
@@ -26,7 +28,7 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         self.serial = serial
         super().__init__(
             hass,
-            logger=logging.getLogger(__name__),
+            logger=_LOGGER,
             name="MAX! Cube Manager",
             update_interval=UPDATE_INTERVAL,
         )
@@ -103,6 +105,12 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
                             name=entity_name,
                             new_entity_id=new_entity_id,
                         )
+                        if entity_id != new_entity_id:
+                            _LOGGER.info(
+                                "Renamed climate entity %s to %s from MAX! Cube names",
+                                entity_id,
+                                new_entity_id,
+                            )
 
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         data = state if state is not None else (self.data or {})
