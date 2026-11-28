@@ -56,7 +56,7 @@ class MaxCubeThermostat(CoordinatorEntity[MaxCubeCoordinator], ClimateEntity):
     """Represent one thermostat paired to a MAX! Cube."""
 
     _attr_has_entity_name = True
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
     _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT]
     _attr_target_temperature_step = 0.5
@@ -99,11 +99,11 @@ class MaxCubeThermostat(CoordinatorEntity[MaxCubeCoordinator], ClimateEntity):
         return thermostat_names(device, rooms)[1]
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self._status_value("current_temperature")
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self._status_value("target_temperature")
 
     @property

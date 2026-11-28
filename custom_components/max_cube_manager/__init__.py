@@ -75,6 +75,11 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
                     name=device_name,
                     name_by_user=None,
                 )
+                _LOGGER.info(
+                    "Updated Home Assistant device name for MAX! Cube thermostat %s to %s",
+                    address,
+                    device_name,
+                )
 
             entity_id = entity_registry.async_get_entity_id(
                 "climate",
@@ -107,9 +112,15 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
                         )
                         if entity_id != new_entity_id:
                             _LOGGER.info(
-                                "Renamed climate entity %s to %s from MAX! Cube names",
+                                "Renamed climate entity ID %s to %s from MAX! Cube names",
                                 entity_id,
                                 new_entity_id,
+                            )
+                        elif entity.name != entity_name:
+                            _LOGGER.info(
+                                "Updated Home Assistant climate entity name for thermostat %s to %s",
+                                address,
+                                entity_name,
                             )
 
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -155,7 +166,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_sync_device_ids()
     if coordinator.data.get("sync_thermostat_names"):
+        _LOGGER.info("MAX! Cube thermostat name synchronization is enabled")
         coordinator.sync_thermostat_names()
+    else:
+        _LOGGER.info(
+            "MAX! Cube thermostat name synchronization is disabled; "
+            "enable it in the app configuration to replace Home Assistant names and entity IDs"
+        )
     return True
 
 
