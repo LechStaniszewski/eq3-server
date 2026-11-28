@@ -11,6 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import slugify
 
 from .api import MaxCubeApi, MaxCubeApiError
 from .const import DOMAIN, PLATFORMS, UPDATE_INTERVAL
@@ -80,8 +81,28 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             )
             if entity_id is not None:
                 entity = entity_registry.async_get(entity_id)
-                if entity is not None and entity.name != entity_name:
-                    entity_registry.async_update_entity(entity_id, name=entity_name)
+                if entity is not None:
+                    new_entity_id = f"climate.{slugify(entity_name)}"
+                    entity_at_target = entity_registry.async_get(new_entity_id)
+                    if (
+                        entity_at_target is not None
+                        and entity_at_target.unique_id != entity.unique_id
+                    ):
+                        new_entity_id = f"{new_entity_id}_{slugify(address)}"
+                    entity_at_target = entity_registry.async_get(new_entity_id)
+                    if (
+                        entity_at_target is not None
+                        and entity_at_target.unique_id != entity.unique_id
+                    ):
+                        new_entity_id = (
+                            f"{new_entity_id}_{slugify(entity.unique_id)}"
+                        )
+                    if entity.name != entity_name or entity_id != new_entity_id:
+                        entity_registry.async_update_entity(
+                            entity_id,
+                            name=entity_name,
+                            new_entity_id=new_entity_id,
+                        )
 
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         data = state if state is not None else (self.data or {})

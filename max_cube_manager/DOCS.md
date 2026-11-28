@@ -56,7 +56,8 @@ add-on must be running so the integration can reach its internal API.
 Climate entity names use `room_name_device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync
 also overwrites custom Home Assistant device and entity names when the Cube
-names change. Existing entity IDs are preserved by Home Assistant.
+names change, and updates the climate entity ID to match the room/device name.
+Automations and scripts that use the previous entity ID may need updating.
 
 ## Internal Cube message API
 
