@@ -60,6 +60,10 @@ def build_web_args(options: Dict[str, Any]) -> List[str]:
     ):
         raise ValueError("Auto mode interval must be between 1 and 24 hours")
 
+    sync_thermostat_names = options.get("sync_thermostat_names", False)
+    if not isinstance(sync_thermostat_names, bool):
+        raise ValueError("Sync thermostat names must be true or false")
+
     args = [
         "--cube-host",
         cube_host.strip(),
@@ -77,6 +81,8 @@ def build_web_args(options: Dict[str, Any]) -> List[str]:
         args.append("--debug")
     if not auto_mode_enabled:
         args.append("--disable-auto-mode")
+    if sync_thermostat_names:
+        args.append("--sync-thermostat-names")
     return args
 
 

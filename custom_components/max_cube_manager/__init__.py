@@ -8,11 +8,13 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import MaxCubeApi, MaxCubeApiError
 from .const import DOMAIN, PLATFORMS, UPDATE_INTERVAL
+from .naming import thermostat_names
 
 
 class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
@@ -37,7 +39,49 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed("The configured app is now connected to a different MAX! Cube")
         if self.data is not None and state.get("ha_devices") != self._current_ha_devices(state):
             self.hass.async_create_task(self.async_sync_device_ids(state))
+        if state.get("sync_thermostat_names"):
+            self.sync_thermostat_names(state)
         return state
+
+    def sync_thermostat_names(self, state: dict[str, Any] | None = None) -> None:
+        """Force Home Assistant names to follow Cube thermostat and room names."""
+        data = state if state is not None else (self.data or {})
+        rooms = {
+            room["id"]: str(room.get("name") or "")
+            for room in data.get("rooms", [])
+            if isinstance(room, dict) and isinstance(room.get("id"), int)
+        }
+        device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+
+        for device in data.get("thermostats", []):
+            if not isinstance(device, dict):
+                continue
+            address = device.get("address")
+            if not isinstance(address, str):
+                continue
+            device_name, entity_name = thermostat_names(device, rooms)
+            ha_device = device_registry.async_get_device(
+                identifiers={(DOMAIN, f"{self.serial}_{address}")}
+            )
+            if ha_device is not None and (
+                ha_device.name != device_name or ha_device.name_by_user is not None
+            ):
+                device_registry.async_update_device(
+                    ha_device.id,
+                    name=device_name,
+                    name_by_user=None,
+                )
+
+            entity_id = entity_registry.async_get_entity_id(
+                "climate",
+                DOMAIN,
+                f"{self.serial}_{address}",
+            )
+            if entity_id is not None:
+                entity = entity_registry.async_get(entity_id)
+                if entity is not None and entity.name != entity_name:
+                    entity_registry.async_update_entity(entity_id, name=entity_name)
 
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         data = state if state is not None else (self.data or {})
@@ -81,6 +125,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_sync_device_ids()
+    if coordinator.data.get("sync_thermostat_names"):
+        coordinator.sync_thermostat_names()
     return True
 
 

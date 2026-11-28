@@ -252,6 +252,7 @@ class CubeWebServer(ThreadingHTTPServer):
         self.radio_state: Dict[str, Any] | None = None
         self.ha_devices: Dict[str, Any] | None = None
         self.addon_slug: str | None = None
+        self.sync_thermostat_names = False
         self.auto_mode_enabled = auto_mode_enabled
         self.auto_mode_interval_seconds = auto_mode_interval_seconds
         self.auto_mode_job: HourlyAutoModeJob | None = None
@@ -384,6 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot["radio"] = self.server.radio_state
                 snapshot["ha_devices"] = getattr(self.server, "ha_devices", None)
                 snapshot["addon_slug"] = getattr(self.server, "addon_slug", None)
+                snapshot["sync_thermostat_names"] = self.server.sync_thermostat_names
                 self._send_json(200, snapshot)
             except (CubeError, OSError) as exc:
                 self._send_json(502, {"error": str(exc)})
@@ -568,6 +570,7 @@ def main(
     parser.add_argument("--bind", default="127.0.0.1", help="Web bind address")
     parser.add_argument("--port", type=int, default=8765, help="Web server port")
     parser.add_argument("--disable-auto-mode", action="store_true")
+    parser.add_argument("--sync-thermostat-names", action="store_true")
     parser.add_argument("--auto-mode-interval-hours", type=int, default=1)
     parser.add_argument(
         "--debug",
@@ -608,6 +611,7 @@ def main(
             auto_mode_interval_seconds=args.auto_mode_interval_hours * 60 * 60,
         )
         server.addon_slug = addon_slug
+        server.sync_thermostat_names = args.sync_thermostat_names
         auto_mode_job = HourlyAutoModeJob(
             server,
             enabled=server.auto_mode_enabled,

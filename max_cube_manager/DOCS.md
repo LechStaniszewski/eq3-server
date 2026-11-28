@@ -14,7 +14,10 @@ the host or require a separate login.
 3. Keep **MAX! Cube port** at `62910` unless the Cube uses a different port.
 4. Optionally enable **Debug logging** to include HTTP request metadata and
    MAX! Cube operation timings and error details in the app log.
-5. Save the configuration, start the app, and open its web interface.
+5. Optionally enable **Sync thermostat names from MAX! Cube** to make Cube
+   thermostat and room name changes replace the corresponding Home Assistant
+   device and entity names. This is disabled by default.
+6. Save the configuration, start the app, and open its web interface.
 
 Restart the app after changing its configuration.
 
@@ -49,6 +52,11 @@ already paired with the Cube. Newly paired thermostats are discovered
 automatically during the next status refresh (within about one minute).
 Temperature and Auto/Manual mode can be controlled from Home Assistant. The
 add-on must be running so the integration can reach its internal API.
+
+Climate entity names use `room_name_device_name`; when the Cube thermostat name
+matches its room name, the entity name uses only `room_name`. Enabling name sync
+also overwrites custom Home Assistant device and entity names when the Cube
+names change. Existing entity IDs are preserved by Home Assistant.
 
 ## Internal Cube message API
 

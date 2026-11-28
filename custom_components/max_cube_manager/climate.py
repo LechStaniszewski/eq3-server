@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import MaxCubeCoordinator
 from .const import DOMAIN
+from .naming import thermostat_names
 
 
 def _thermostats(coordinator: MaxCubeCoordinator) -> dict[str, dict[str, Any]]:
@@ -88,7 +89,14 @@ class MaxCubeThermostat(CoordinatorEntity[MaxCubeCoordinator], ClimateEntity):
     @property
     def name(self) -> str | None:
         device = self._device
-        return device.get("name") if device else self._address
+        if device is None:
+            return self._address
+        rooms = {
+            room["id"]: str(room.get("name") or "")
+            for room in self.coordinator.data.get("rooms", [])
+            if isinstance(room, dict) and isinstance(room.get("id"), int)
+        }
+        return thermostat_names(device, rooms)[1]
 
     @property
     def current_temperature(self) -> float | None:

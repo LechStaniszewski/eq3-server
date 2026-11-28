@@ -8,3 +8,6 @@ configuration:
   debug:
     name: Debug logging
     description: Log detailed HTTP request metadata and MAX! Cube operation timings and errors.
+  sync_thermostat_names:
+    name: Sync thermostat names from MAX! Cube
+    description: When enabled, changes to thermostat names in MAX! Cube replace the Home Assistant device and entity names.
