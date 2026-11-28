@@ -127,7 +127,7 @@ input:focus,select:focus,button:focus{outline:2px solid var(--accent);outline-of
 </style>
 </head>
 <body>
-<header><div><h1>MAX! Cube</h1><div class="muted" id="cube-status">Connecting…</div><div class="small" id="radio-status">Radio status not queried yet.</div></div><div class="header-actions"><a id="cube-device-link" class="button-link hidden" target="_top" rel="noopener">Open Cube device</a><button id="refresh">Refresh</button></div></header>
+<header><div><h1>MAX! Cube</h1><div class="muted" id="cube-status">Connecting…</div><div class="small" id="radio-status">Radio status not queried yet.</div></div><div class="header-actions"><a id="addon-config-link" class="button-link hidden" target="_top" rel="noopener">App config</a><a id="cube-device-link" class="button-link hidden" target="_top" rel="noopener">Open Cube device</a><button id="refresh">Refresh</button></div></header>
 <main>
 <div id="global-status" class="status" role="status" aria-live="polite"></div>
 <section id="devices-view">
@@ -224,6 +224,7 @@ $("apply-schedule").addEventListener("click",async()=>{try{const validated=colle
 $("copy-schedule-button").addEventListener("click",async()=>{try{const validated=collectValidatedSchedule();if(!validated)return;const source=$("target-device").value,target=$("copy-schedule-target").value;if(!source||!target)throw new Error("Select a target thermostat first.");const targets=target==="all"?state.thermostats.filter(device=>device.address!==source).map(device=>device.address):[target];if(!targets.length)throw new Error("No other thermostats available.");const label=target==="all"?`${targets.length} other thermostat(s)`:$("copy-schedule-target").options[$("copy-schedule-target").selectedIndex].text;if(!window.confirm(`Copy ${source} weekly schedule to ${label}?`))return;setStatus(`Copying schedule to ${label}…`);for(const address of targets)await api("/api/schedules/apply",{method:"POST",body:JSON.stringify({address,schedule:validated})});if(await refreshAfterUpdate(true))setStatus(`Copied weekly schedule to ${label}.`)}catch(error){setStatus(error.message,true)}});
 refresh();
 setInterval(()=>refresh(),STATUS_REFRESH_INTERVAL_SECONDS*1000);
+try{const ingressMatch=new URL(document.baseURI).pathname.match(/^\/api\/hassio_ingress\/([^/]+)/);if(ingressMatch){const slug=ingressMatch[1];const configLink=$("addon-config-link");configLink.href=`/hassio/addon/${slug}/config`;configLink.classList.remove("hidden")}}catch(e){}
 </script>
 </body>
 </html>"""
