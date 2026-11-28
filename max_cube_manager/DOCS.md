@@ -50,6 +50,7 @@ replaced by hyphens).
 The integration creates a Home Assistant climate entity for each thermostat
 already paired with the Cube. Newly paired thermostats are discovered
 automatically during the next status refresh (within about one minute).
+Each thermostat also has a valve-position sensor reported as a percentage.
 Temperature and Auto/Manual mode can be controlled from Home Assistant. The
 add-on must be running so the integration can reach its internal API.
 

@@ -71,6 +71,16 @@ def _paired_thermostats(data: dict[str, Any]) -> int:
     return len(thermostats) if isinstance(thermostats, list) else 0
 
 
+def _thermostats(coordinator: MaxCubeCoordinator) -> dict[str, dict[str, Any]]:
+    return {
+        device["address"]: device
+        for device in coordinator.data.get("thermostats", [])
+        if isinstance(device, dict)
+        and device.get("type_code") in {1, 2, 3}
+        and isinstance(device.get("address"), str)
+    }
+
+
 @dataclass(frozen=True, kw_only=True)
 class MaxCubeSensorDescription(SensorEntityDescription):
     """Describe a diagnostic sensor on the MAX! Cube device."""
@@ -159,6 +169,22 @@ async def async_setup_entry(
     async_add_entities(
         MaxCubeSensor(coordinator, description) for description in CUBE_SENSORS
     )
+    known_addresses: set[str] = set()
+
+    def add_new_valve_sensors() -> None:
+        devices = _thermostats(coordinator)
+        new_addresses = set(devices) - known_addresses
+        if new_addresses:
+            known_addresses.update(new_addresses)
+            async_add_entities(
+                [
+                    MaxCubeValvePositionSensor(coordinator, address)
+                    for address in sorted(new_addresses)
+                ]
+            )
+
+    add_new_valve_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(add_new_valve_sensors))
 
 
 class MaxCubeSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEntity):
@@ -197,3 +223,45 @@ class MaxCubeSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEntity):
         if self.entity_description.attributes_fn is None:
             return None
         return self.entity_description.attributes_fn(self.coordinator.data or {})
+
+
+class MaxCubeValvePositionSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEntity):
+    """Report a thermostat's valve position as a percentage sensor."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Valve position"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, coordinator: MaxCubeCoordinator, address: str) -> None:
+        super().__init__(coordinator)
+        self._address = address
+        self._attr_unique_id = f"{coordinator.serial}_{address}_valve_position"
+
+    @property
+    def _device(self) -> dict[str, Any] | None:
+        return _thermostats(self.coordinator).get(self._address)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._device is not None
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        device = self._device or {}
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"{self.coordinator.serial}_{self._address}")},
+            name=device.get("name") or device.get("serial") or self._address,
+            manufacturer="eQ-3",
+            model=device.get("type"),
+            serial_number=device.get("serial"),
+            via_device_id=self.coordinator.cube_device_id,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        value = (self._device or {}).get("status", {}).get("valve_position")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return None
