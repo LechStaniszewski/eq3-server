@@ -61,16 +61,30 @@ class HourlyAutoModeJob:
                         )
 
     def _switch_all_to_auto(self) -> None:
-        self._run_cube_operation(
-            lambda cube: (
-                cube.snapshot(),
-                cube.set_all_thermostats_mode("auto"),
-            )
-        )
+        def snapshot_and_switch(cube):
+            snapshot = cube.snapshot()
+            non_auto = [
+                t["address"]
+                for t in snapshot.get("thermostats", [])
+                if t.get("status", {}).get("mode") != "auto"
+            ]
+            if not non_auto:
+                return None
+            cube.set_all_thermostats_mode("auto")
+            return non_auto
+
+        switched = self._run_cube_operation(snapshot_and_switch)
+        if switched is None:
+            _LOGGER.debug("Hourly job: all thermostats already in Auto, skipping")
+            return
         if self._stop.wait(POST_UPDATE_REFRESH_DELAY_SECONDS):
             return
         self._run_cube_operation(lambda cube: cube.snapshot())
-        _LOGGER.info("Hourly job switched all thermostats to Auto")
+        _LOGGER.info(
+            "Hourly job switched %d thermostat(s) to Auto: %s",
+            len(switched),
+            ", ".join(switched),
+        )
 
     def _run(self) -> None:
         while self.enabled and not self._stop.wait(self.interval_seconds):

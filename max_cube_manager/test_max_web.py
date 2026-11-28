@@ -33,7 +33,10 @@ class FakeCube:
 
     def snapshot(self):
         self.snapshot_count += 1
-        return {}
+        return {"thermostats": [
+            {"address": addr, "status": {"mode": "manual"}}
+            for addr in self.devices
+        ]}
 
     def set_schedule(self, address, schedule):
         self.saved_schedules.append((address, schedule))
@@ -393,6 +396,30 @@ class HourlyAutoModeJobTests(unittest.TestCase):
         self.assertEqual(cube.updates, [("all_mode", "auto")])
         self.assertEqual(cube.snapshot_count, 2)
         wait.assert_called_once_with(5)
+
+    def test_hourly_job_skips_when_all_already_auto(self):
+        cube = FakeCube()
+        # Override snapshot to return thermostats already in auto
+        cube.snapshot = lambda: (
+            setattr(cube, 'snapshot_count', getattr(cube, 'snapshot_count', 0) + 1) or
+            {"thermostats": [{"address": "19EF41", "status": {"mode": "auto"}}]}
+        )
+        cube.snapshot_count = 0
+        server = SimpleNamespace(
+            cube_lock=threading.Lock(),
+            cube_host="192.0.2.1",
+            cube_port=62910,
+            radio_state=None,
+        )
+        job = HourlyAutoModeJob(server, enabled=True, interval_seconds=3600)
+
+        with patch("max_cube_manager.max_web.CubeClient", return_value=cube):
+            with patch.object(job._stop, "wait", return_value=False) as wait:
+                job._switch_all_to_auto()
+
+        self.assertEqual(cube.updates, [])
+        self.assertEqual(cube.snapshot_count, 1)
+        wait.assert_not_called()
 
     def test_web_ui_includes_schedule_copy_controls(self):
         from .max_web import PAGE
