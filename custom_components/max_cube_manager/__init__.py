@@ -23,9 +23,17 @@ _LOGGER = logging.getLogger(__name__)
 class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
     """Fetch thermostat states from the MAX! Cube Manager app."""
 
-    def __init__(self, hass: HomeAssistant, api: MaxCubeApi, serial: str) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        api: MaxCubeApi,
+        serial: str,
+        config_entry_id: str,
+    ) -> None:
         self.api = api
         self.serial = serial
+        self.config_entry_id = config_entry_id
+        self.cube_device_id: str | None = None
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -69,8 +77,9 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             if not isinstance(address, str):
                 continue
             device_name, entity_name = thermostat_names(device, rooms)
-            ha_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, f"{self.serial}_{address}")}
+            ha_device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, f"{self.serial}_{address}"),
+                self.config_entry_id,
             )
             _LOGGER.debug(
                 "Thermostat %s name sync: Cube device name=%r, room name=%r, "
@@ -168,7 +177,10 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         data = state if state is not None else (self.data or {})
         registry = dr.async_get(self.hass)
-        cube_device = registry.async_get_device(identifiers={(DOMAIN, self.serial)})
+        cube_device = registry.async_get_device_by_identifier(
+            (DOMAIN, self.serial),
+            self.config_entry_id,
+        )
         thermostats: dict[str, str] = {}
         for device in data.get("thermostats", []):
             if not isinstance(device, dict):
@@ -176,8 +188,9 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             address = device.get("address")
             if not isinstance(address, str):
                 continue
-            ha_device = registry.async_get_device(
-                identifiers={(DOMAIN, f"{self.serial}_{address}")}
+            ha_device = registry.async_get_device_by_identifier(
+                (DOMAIN, f"{self.serial}_{address}"),
+                self.config_entry_id,
             )
             if ha_device is not None:
                 thermostats[address] = ha_device.id
@@ -202,8 +215,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data["host"],
         entry.data.get("port", 62910),
     )
-    coordinator = MaxCubeCoordinator(hass, api, entry.data["serial"])
+    coordinator = MaxCubeCoordinator(
+        hass,
+        api,
+        entry.data["serial"],
+        entry.entry_id,
+    )
     await coordinator.async_config_entry_first_refresh()
+    cube_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, coordinator.serial)},
+        name=f"MAX! Cube {coordinator.serial}",
+        manufacturer="eQ-3",
+        model="MAX! Cube LAN Gateway",
+        serial_number=coordinator.serial,
+    )
+    coordinator.cube_device_id = cube_device.id
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_sync_device_ids()

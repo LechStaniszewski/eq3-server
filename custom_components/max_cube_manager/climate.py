@@ -83,7 +83,7 @@ class MaxCubeThermostat(CoordinatorEntity[MaxCubeCoordinator], ClimateEntity):
             manufacturer="eQ-3",
             model=device.get("type"),
             serial_number=device.get("serial"),
-            via_device=(DOMAIN, self.coordinator.serial),
+            via_device_id=self.coordinator.cube_device_id,
         )
 
     @property
