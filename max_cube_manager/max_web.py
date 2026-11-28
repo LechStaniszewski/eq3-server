@@ -612,6 +612,10 @@ def main(
         )
         server.addon_slug = addon_slug
         server.sync_thermostat_names = args.sync_thermostat_names
+        _LOGGER.info(
+            "Thermostat name synchronization from app configuration is %s",
+            "enabled" if server.sync_thermostat_names else "disabled",
+        )
         auto_mode_job = HourlyAutoModeJob(
             server,
             enabled=server.auto_mode_enabled,

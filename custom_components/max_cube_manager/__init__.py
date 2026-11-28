@@ -42,7 +42,12 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed("The configured app is now connected to a different MAX! Cube")
         if self.data is not None and state.get("ha_devices") != self._current_ha_devices(state):
             self.hass.async_create_task(self.async_sync_device_ids(state))
-        if state.get("sync_thermostat_names"):
+        sync_names = state.get("sync_thermostat_names", False)
+        _LOGGER.debug(
+            "Received sync_thermostat_names=%r from MAX! Cube Manager app",
+            sync_names,
+        )
+        if sync_names:
             self.sync_thermostat_names(state)
         return state
 
@@ -67,9 +72,25 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             ha_device = device_registry.async_get_device(
                 identifiers={(DOMAIN, f"{self.serial}_{address}")}
             )
+            _LOGGER.debug(
+                "Thermostat %s name sync: Cube device name=%r, room name=%r, "
+                "desired entity name=%r",
+                address,
+                device.get("name"),
+                rooms.get(device.get("room_id")),
+                entity_name,
+            )
             if ha_device is not None and (
                 ha_device.name != device_name or ha_device.name_by_user is not None
             ):
+                _LOGGER.debug(
+                    "Thermostat %s device registry has name=%r and user name=%r; "
+                    "updating device name to %r",
+                    address,
+                    ha_device.name,
+                    ha_device.name_by_user,
+                    device_name,
+                )
                 device_registry.async_update_device(
                     ha_device.id,
                     name=device_name,
@@ -104,6 +125,15 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
                         new_entity_id = (
                             f"{new_entity_id}_{slugify(entity.unique_id)}"
                         )
+                    _LOGGER.debug(
+                        "Thermostat %s entity registry has id=%s and name=%r; "
+                        "desired id=%s and name=%r",
+                        address,
+                        entity_id,
+                        entity.name,
+                        new_entity_id,
+                        entity_name,
+                    )
                     if entity.name != entity_name or entity_id != new_entity_id:
                         entity_registry.async_update_entity(
                             entity_id,
@@ -122,6 +152,18 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
                                 address,
                                 entity_name,
                             )
+                else:
+                    _LOGGER.debug(
+                        "Entity registry returned no climate entity for thermostat %s "
+                        "and ID %s",
+                        address,
+                        entity_id,
+                    )
+            else:
+                _LOGGER.debug(
+                    "No registered climate entity found yet for thermostat %s",
+                    address,
+                )
 
     def _current_ha_devices(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         data = state if state is not None else (self.data or {})
