@@ -394,6 +394,14 @@ class HourlyAutoModeJobTests(unittest.TestCase):
         self.assertEqual(cube.snapshot_count, 2)
         wait.assert_called_once_with(5)
 
+    def test_web_ui_includes_schedule_copy_controls(self):
+        from .max_web import PAGE
+
+        self.assertIn('id="copy-schedule-target"', PAGE)
+        self.assertIn('id="copy-schedule-button"', PAGE)
+        self.assertIn("copyDaySchedule", PAGE)
+        self.assertIn('"Copy day"', PAGE)
+
 
 if __name__ == "__main__":
     unittest.main()
