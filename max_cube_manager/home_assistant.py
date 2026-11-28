@@ -80,6 +80,25 @@ def build_web_args(options: Dict[str, Any]) -> List[str]:
     return args
 
 
+def fetch_addon_slug(token: str | None = None) -> str | None:
+    """Query the Supervisor API for this add-on's slug."""
+    token = token or os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return None
+    try:
+        request = Request(
+            "http://supervisor/addons/self/info",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read())
+        if isinstance(result, dict) and result.get("result") == "ok":
+            return result.get("data", {}).get("slug")
+    except (OSError, TimeoutError, URLError, json.JSONDecodeError):
+        _LOGGER.debug("Could not fetch add-on slug from Supervisor")
+    return None
+
+
 def publish_discovery(token: str | None = None, host: str | None = None) -> None:
     token = token or os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -127,7 +146,7 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    return web_main(args, on_internal_api_ready=publish_discovery)
+    return web_main(args, on_internal_api_ready=publish_discovery, addon_slug=fetch_addon_slug())
 
 
 if __name__ == "__main__":
