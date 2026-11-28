@@ -633,6 +633,7 @@ def main(
                 set_radio_state=lambda state: setattr(server, "radio_state", dict(state)),
                 get_ha_devices=lambda: server.ha_devices,
                 set_ha_devices=lambda devices: setattr(server, "ha_devices", dict(devices)),
+                sync_thermostat_names=server.sync_thermostat_names,
             )
     except (CubeError, OSError, ValueError) as exc:
         if message_api_server is not None:

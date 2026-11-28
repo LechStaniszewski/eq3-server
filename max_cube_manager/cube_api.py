@@ -89,6 +89,7 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
             return
         snapshot["radio"] = dict(radio) if radio is not None else None
         snapshot["ha_devices"] = dict(ha_devices) if ha_devices is not None else None
+        snapshot["sync_thermostat_names"] = self.server.sync_thermostat_names
         self._send_json(200, snapshot)
 
     def do_POST(self) -> None:
@@ -178,6 +179,7 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         set_radio_state=None,
         get_ha_devices=None,
         set_ha_devices=None,
+        sync_thermostat_names: bool = False,
     ) -> None:
         super().__init__(address, CubeMessageAPIHandler)
         self.cube_host = cube_host
@@ -190,6 +192,7 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         self._set_radio_state = set_radio_state
         self._get_ha_devices = get_ha_devices
         self._set_ha_devices = set_ha_devices
+        self.sync_thermostat_names = sync_thermostat_names
 
     def get_radio_state(self) -> Dict[str, Any] | None:
         if self._get_radio_state is not None:
