@@ -344,6 +344,23 @@ class IngressSecurityTests(unittest.TestCase):
 
 
 class IngressFrontendTests(unittest.TestCase):
+    def test_app_config_link_is_available_before_cube_state_loads(self):
+        handler = object.__new__(Handler)
+        handler.server = SimpleNamespace(addon_slug="local/max_cube_manager")
+        handler.wfile = io.BytesIO()
+
+        with patch.object(handler, "send_response"), patch.object(
+            handler, "send_header"
+        ), patch.object(handler, "end_headers"):
+            handler._send_page()
+
+        page = handler.wfile.getvalue().decode("utf-8")
+        self.assertIn(
+            'id="addon-config-link" class="button-link" '
+            'href="/config/app/local%2Fmax_cube_manager/config"',
+            page,
+        )
+
     def test_api_requests_resolve_under_the_current_ingress_path(self):
         self.assertIn(
             'new URL(path.replace(/^\\/+/',

@@ -10,7 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, Sequence
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 if __package__:
     from .cube_api import CUBE_MESSAGE_API_PORT, CubeMessageAPIServer, merge_radio_state
@@ -272,7 +272,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_page(self) -> None:
-        body = PAGE.encode("utf-8")
+        page = PAGE
+        addon_slug = getattr(self.server, "addon_slug", None)
+        if isinstance(addon_slug, str) and addon_slug:
+            config_link = (
+                'id="addon-config-link" class="button-link" '
+                f'href="/config/app/{quote(addon_slug, safe="")}/config" '
+                'target="_top" rel="noopener"'
+            )
+            page = page.replace(
+                'id="addon-config-link" class="button-link hidden" '
+                'target="_top" rel="noopener"',
+                config_link,
+            )
+        body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
