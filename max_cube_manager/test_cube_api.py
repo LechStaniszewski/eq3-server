@@ -123,6 +123,20 @@ class CubeMessageAPITests(unittest.TestCase):
         self.assertEqual(self.server.cube_host, "192.0.2.44")
         set_cube_host.assert_called_once_with("192.0.2.44")
 
+    def test_cube_host_is_not_changed_when_persistence_fails(self):
+        self.server.auto_discover_cube = True
+        self.server.set_cube_host = Mock(side_effect=OSError("Supervisor unavailable"))
+
+        with self.assertRaises(HTTPError) as error:
+            self.request_json(
+                "/api/cube/host",
+                "POST",
+                {"host": "192.0.2.44"},
+            )
+
+        self.assertEqual(error.exception.code, 502)
+        self.assertEqual(self.server.cube_host, "192.0.2.10")
+
     def test_cube_host_endpoint_rejects_non_ipv4_addresses(self):
         self.server.auto_discover_cube = True
 

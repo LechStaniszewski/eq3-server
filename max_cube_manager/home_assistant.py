@@ -29,6 +29,64 @@ class SupervisorDiscoveryError(RuntimeError):
     """Raised when Supervisor rejects an integration discovery announcement."""
 
 
+class SupervisorOptionsError(OSError):
+    """Raised when Supervisor cannot persist updated app options."""
+
+
+def persist_cube_host(host: str, token: str | None = None) -> None:
+    token = token or os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        raise SupervisorOptionsError("SUPERVISOR_TOKEN is unavailable")
+
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        request = Request(
+            "http://supervisor/addons/self/options/config",
+            headers=headers,
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read())
+        if not isinstance(result, dict) or result.get("result") != "ok":
+            message = (
+                result.get("message", "Supervisor rejected the options request")
+                if isinstance(result, dict)
+                else "Invalid Supervisor response"
+            )
+            raise SupervisorOptionsError(str(message))
+        options = result.get("data")
+        if not isinstance(options, dict):
+            raise SupervisorOptionsError("Supervisor returned invalid app options")
+        if options.get("cube_host") == host:
+            _LOGGER.debug("Discovered Cube address already matches Supervisor app options")
+            return
+
+        updated_options = dict(options)
+        updated_options["cube_host"] = host
+        request = Request(
+            "http://supervisor/addons/self/options",
+            data=json.dumps({"options": updated_options}).encode("utf-8"),
+            headers={**headers, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.loads(response.read())
+        if not isinstance(result, dict) or result.get("result") != "ok":
+            message = (
+                result.get("message", "Supervisor rejected the updated Cube address")
+                if isinstance(result, dict)
+                else "Invalid Supervisor response"
+            )
+            raise SupervisorOptionsError(str(message))
+    except SupervisorOptionsError as exc:
+        _LOGGER.warning("Could not persist discovered MAX! Cube address: %s", exc)
+        raise
+    except (OSError, TimeoutError, URLError, json.JSONDecodeError) as exc:
+        _LOGGER.warning("Could not persist discovered MAX! Cube address: %s", exc)
+        raise SupervisorOptionsError(f"Could not persist the Cube address: {exc}") from exc
+
+    _LOGGER.info("Saved discovered MAX! Cube address %s to Supervisor app options", host)
+
+
 def build_web_args(options: Dict[str, Any]) -> List[str]:
     cube_host = options.get("cube_host")
     if not isinstance(cube_host, str) or not cube_host.strip():
@@ -158,7 +216,12 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    return web_main(args, on_internal_api_ready=publish_discovery, addon_slug=fetch_addon_slug())
+    return web_main(
+        args,
+        on_internal_api_ready=publish_discovery,
+        addon_slug=fetch_addon_slug(),
+        on_cube_host_changed=persist_cube_host,
+    )
 
 
 if __name__ == "__main__":

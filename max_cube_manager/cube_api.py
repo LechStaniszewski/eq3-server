@@ -113,9 +113,9 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 except ipaddress.AddressValueError as exc:
                     raise ValueError("A valid Cube IPv4 address is required") from exc
                 with self.server.cube_lock:
-                    self.server.cube_host = host
                     if self.server.set_cube_host is not None:
                         self.server.set_cube_host(host)
+                    self.server.cube_host = host
                 self._send_json(200, {"host": host})
                 return
 

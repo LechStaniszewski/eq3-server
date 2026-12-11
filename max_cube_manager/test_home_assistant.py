@@ -2,10 +2,80 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from .home_assistant import build_web_args, publish_discovery
+from .home_assistant import build_web_args, persist_cube_host, publish_discovery
 
 
 class HomeAssistantAppTests(unittest.TestCase):
+    def test_persists_discovered_cube_host_without_changing_other_options(self):
+        current_options = {
+            "cube_host": "192.0.2.10",
+            "cube_port": 62910,
+            "debug": True,
+            "auto_discover_cube": True,
+        }
+        responses = []
+        for data in (
+            current_options,
+            {},
+        ):
+            response = MagicMock()
+            response.__enter__.return_value.read.return_value = json.dumps({
+                "result": "ok",
+                "data": data,
+            }).encode()
+            responses.append(response)
+
+        with patch(
+            "max_cube_manager.home_assistant.urlopen",
+            side_effect=responses,
+        ) as urlopen:
+            persist_cube_host("192.0.2.44", token="supervisor-token")
+
+        get_request, post_request = [call.args[0] for call in urlopen.call_args_list]
+        self.assertEqual(get_request.full_url, "http://supervisor/addons/self/options/config")
+        self.assertEqual(post_request.full_url, "http://supervisor/addons/self/options")
+        self.assertEqual(get_request.get_header("Authorization"), "Bearer supervisor-token")
+        self.assertEqual(post_request.get_header("Authorization"), "Bearer supervisor-token")
+        self.assertEqual(post_request.get_method(), "POST")
+        self.assertEqual(
+            json.loads(post_request.data),
+            {"options": {**current_options, "cube_host": "192.0.2.44"}},
+        )
+
+    def test_skips_supervisor_update_when_cube_host_is_already_saved(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "result": "ok",
+            "data": {"cube_host": "192.0.2.44"},
+        }).encode()
+
+        with patch("max_cube_manager.home_assistant.urlopen", return_value=response) as urlopen:
+            persist_cube_host("192.0.2.44", token="supervisor-token")
+
+        urlopen.assert_called_once()
+
+    def test_persistence_requires_supervisor_token(self):
+        with patch.dict("os.environ", {}, clear=True):
+            with self.assertRaisesRegex(OSError, "SUPERVISOR_TOKEN is unavailable"):
+                persist_cube_host("192.0.2.44")
+
+    def test_persistence_failure_is_reported_to_the_caller(self):
+        responses = []
+        for result in (
+            {"result": "ok", "data": {"cube_host": "192.0.2.10"}},
+            {"result": "error", "message": "Supervisor is unavailable"},
+        ):
+            response = MagicMock()
+            response.__enter__.return_value.read.return_value = json.dumps(result).encode()
+            responses.append(response)
+
+        with patch(
+            "max_cube_manager.home_assistant.urlopen",
+            side_effect=responses,
+        ):
+            with self.assertRaisesRegex(OSError, "Supervisor is unavailable"):
+                persist_cube_host("192.0.2.44", token="supervisor-token")
+
     def test_publishes_supervisor_discovery_for_internal_api(self):
         response = MagicMock()
         response.__enter__.return_value.read.return_value = b'{"result":"ok"}'

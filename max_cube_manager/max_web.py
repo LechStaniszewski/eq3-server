@@ -663,6 +663,7 @@ def main(
     argv: Sequence[str] | None = None,
     on_internal_api_ready: Callable[[], None] | None = None,
     addon_slug: str | None = None,
+    on_cube_host_changed: Callable[[str], None] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description="Run the MAX! Cube web interface.")
     parser.add_argument(
@@ -728,6 +729,11 @@ def main(
         )
         server.auto_mode_job = auto_mode_job
         if args.home_assistant_ingress:
+            def set_cube_host(host: str) -> None:
+                if on_cube_host_changed is not None:
+                    on_cube_host_changed(host)
+                server.cube_host = host
+
             message_api_server = CubeMessageAPIServer(
                 ("0.0.0.0", CUBE_MESSAGE_API_PORT),
                 cube_host,
@@ -741,7 +747,7 @@ def main(
                 sync_thermostat_names=server.sync_thermostat_names,
                 on_connection_refused=server.report_cube_error,
                 auto_discover_cube=args.auto_discover_cube,
-                set_cube_host=lambda host: setattr(server, "cube_host", host),
+                set_cube_host=set_cube_host,
             )
         if args.auto_discover_cube and not args.home_assistant_ingress:
             auto_discovery_job = CubeAutoDiscoveryJob(

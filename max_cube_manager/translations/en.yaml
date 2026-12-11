@@ -13,4 +13,4 @@ configuration:
     description: When enabled, Cube name changes replace Home Assistant device and entity names and update climate entity IDs. Automations using old entity IDs may need updating.
   auto_discover_cube:
     name: Auto-discover Cube after connection refused
-    description: When enabled, search the local network for the Cube after a refused connection and retry discovery every 10 minutes until it is found.
+    description: When enabled, Home Assistant searches for the Cube after a refused connection and retries every 10 minutes until found. The discovered IP is saved to this app's configuration.
