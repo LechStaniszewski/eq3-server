@@ -16,19 +16,22 @@ on the next operation.
    configuration. The app uses the bridged network and does not rely on UDP
    broadcast discovery.
 3. Keep **MAX! Cube port** at `62910` unless the Cube uses a different port.
-4. Optionally enable **Debug logging** to include HTTP request metadata and
+4. **Automatically restore Auto mode** is enabled by default. It switches
+   thermostats left in Manual mode back to Auto at the configured interval
+   (default: one hour). Disable it to keep thermostats in Manual mode.
+5. Optionally enable **Debug logging** to include HTTP request metadata and
    MAX! Cube operation timings and error details in the app log.
-5. Optionally enable **Sync thermostat names from MAX! Cube** to make Cube
+6. Optionally enable **Sync thermostat names from MAX! Cube** to make Cube
    thermostat and room name changes replace the corresponding Home Assistant
    device and entity names. This is disabled by default.
-6. Optionally enable **Auto-discover Cube after connection refused**. After a
+7. Optionally enable **Auto-discover Cube after connection refused**. After a
    refused Cube connection, the companion Home Assistant integration searches
    for the Cube from Home Assistant Core and retries every 10 minutes until it
    is found, then updates the app's active Cube address and saves it to the
    app's configuration so it survives restarts. This is disabled by default
    and requires the companion integration version 0.2.9 or newer to be
    installed and running.
-7. Save the configuration, start the app, and open its web interface.
+8. Save the configuration, start the app, and open its web interface.
 
 Restart the app after changing its configuration.
 

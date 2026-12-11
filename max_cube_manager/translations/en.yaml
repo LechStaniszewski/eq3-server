@@ -8,6 +8,12 @@ configuration:
   debug:
     name: Debug logging
     description: Log detailed HTTP request metadata and MAX! Cube operation timings and errors.
+  auto_mode_enabled:
+    name: Automatically restore Auto mode
+    description: When enabled, switches thermostats back to Auto mode at the selected interval. Disable this to let thermostats remain in Manual mode.
+  auto_mode_interval_hours:
+    name: Auto mode reset interval
+    description: How often to check and switch thermostats back to Auto mode, in hours (1 to 24).
   sync_thermostat_names:
     name: Sync thermostat names from MAX! Cube
     description: When enabled, Cube name changes replace Home Assistant device and entity names and update climate entity IDs. Automations using old entity IDs may need updating.
