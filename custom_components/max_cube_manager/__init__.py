@@ -16,7 +16,14 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import slugify
 
 from .api import MaxCubeApi, MaxCubeApiError
-from .const import CUBE_DISCOVERY_RETRY_INTERVAL, DOMAIN, PLATFORMS, UPDATE_INTERVAL
+from .const import (
+    CONNECTION_MODE_PERSISTENT,
+    CONNECTION_MODES,
+    CUBE_DISCOVERY_RETRY_INTERVAL,
+    DOMAIN,
+    PLATFORMS,
+    UPDATE_INTERVAL,
+)
 from .discovery import CubeDiscoveryError, discover_cube
 from .naming import thermostat_names
 
@@ -59,6 +66,10 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
     def _validate_cube_state(self, state: dict[str, Any]) -> dict[str, Any]:
         if state["cube"].get("serial") != self.serial:
             raise UpdateFailed("The configured app is now connected to a different MAX! Cube")
+        connection_mode = state.get("connection_mode", CONNECTION_MODE_PERSISTENT)
+        if not isinstance(connection_mode, str) or connection_mode not in CONNECTION_MODES:
+            raise UpdateFailed("The app returned an invalid Cube connection mode")
+        state["connection_mode"] = connection_mode
         if self.data is not None and state.get("ha_devices") != self._current_ha_devices(state):
             self.hass.async_create_task(self.async_sync_device_ids(state))
         sync_names = state.get("sync_thermostat_names", False)

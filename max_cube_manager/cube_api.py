@@ -17,6 +17,9 @@ else:
 
 
 CUBE_MESSAGE_API_PORT = 62910
+CONNECTION_MODE_PERSISTENT = "persistent"
+CONNECTION_MODE_AD_HOC = "ad_hoc"
+CONNECTION_MODES = {CONNECTION_MODE_PERSISTENT, CONNECTION_MODE_AD_HOC}
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -84,6 +87,7 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 with self.server.get_cube_client() as cube:
                     cube.refresh()
                     snapshot = cube.snapshot()
+                    connection_mode = self.server.connection_mode
                 radio = self.server.get_radio_state()
                 ha_devices = self.server.get_ha_devices()
         except (CubeError, OSError) as exc:
@@ -96,11 +100,22 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
         snapshot["radio"] = dict(radio) if radio is not None else None
         snapshot["ha_devices"] = dict(ha_devices) if ha_devices is not None else None
         snapshot["sync_thermostat_names"] = self.server.sync_thermostat_names
+        snapshot["connection_mode"] = connection_mode
         self._send_json(200, snapshot)
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         try:
+            if path == "/api/connection/mode":
+                data = self._read_json()
+                mode = data.get("mode")
+                if not isinstance(mode, str) or mode not in CONNECTION_MODES:
+                    raise ValueError("Connection mode must be persistent or ad_hoc")
+                with self.server.cube_lock:
+                    self.server.set_connection_mode(mode)
+                self._send_json(200, {"connection_mode": mode})
+                return
+
             if path == "/api/cube/host":
                 if not self.server.auto_discover_cube:
                     self._send_json(403, {"error": "Cube auto-discovery is disabled"})
@@ -234,6 +249,26 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         if self.cube_client is not None:
             return self.cube_client
         return CubeClient(self.cube_host, self.cube_port)
+
+    @property
+    def connection_mode(self) -> str:
+        if self.cube_client is not None and self.cube_client.keep_open:
+            return CONNECTION_MODE_PERSISTENT
+        return CONNECTION_MODE_AD_HOC
+
+    def set_connection_mode(self, mode: str) -> None:
+        if not isinstance(mode, str) or mode not in CONNECTION_MODES:
+            raise ValueError("Connection mode must be persistent or ad_hoc")
+        if self.cube_client is None:
+            self.cube_client = CubeClient(
+                self.cube_host,
+                self.cube_port,
+                keep_open=mode == CONNECTION_MODE_PERSISTENT,
+            )
+        else:
+            self.cube_client.keep_open = mode == CONNECTION_MODE_PERSISTENT
+        if mode == CONNECTION_MODE_AD_HOC:
+            self.cube_client.close()
 
     def report_cube_error(self, error: BaseException) -> None:
         if isinstance(error, ConnectionRefusedError) and self.on_connection_refused:

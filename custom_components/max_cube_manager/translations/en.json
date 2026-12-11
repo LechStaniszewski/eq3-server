@@ -1,4 +1,15 @@
 {
+  "entity": {
+    "select": {
+      "connection_mode": {
+        "name": "Connection mode",
+        "state": {
+          "persistent": "Persistent",
+          "ad_hoc": "Ad hoc"
+        }
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {

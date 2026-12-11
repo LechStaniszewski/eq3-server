@@ -23,4 +23,5 @@ Install HACS first, then add this repository as a custom integration:
 
 After this one-time setup, HACS can provide integration updates. See the app's
 [documentation](./max_cube_manager/DOCS.md) for manual installation and entity
-behavior.
+behavior, including the live **Connection mode** select for persistent and
+ad-hoc Cube connections.

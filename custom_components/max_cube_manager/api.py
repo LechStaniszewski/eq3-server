@@ -6,7 +6,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from .const import API_PORT
+from .const import API_PORT, CONNECTION_MODES
 
 
 class MaxCubeApiError(Exception):
@@ -47,6 +47,11 @@ class MaxCubeApi:
 
     async def async_set_cube_host(self, host: str) -> None:
         await self._request("POST", "/api/cube/host", {"host": host})
+
+    async def async_set_connection_mode(self, mode: str) -> None:
+        if not isinstance(mode, str) or mode not in CONNECTION_MODES:
+            raise ValueError(f"Unsupported connection mode: {mode}")
+        await self._request("POST", "/api/connection/mode", {"mode": mode})
 
     async def _request(
         self,

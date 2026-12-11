@@ -94,7 +94,50 @@ class CubeMessageAPITests(unittest.TestCase):
                 result = json.loads(response.read())
 
         self.assertEqual(result["cube"]["serial"], "NEQ1234567")
+        self.assertEqual(result["connection_mode"], "ad_hoc")
         self.assertEqual(cube.refresh_count, 1)
+
+    def test_connection_mode_can_switch_to_ad_hoc_immediately(self):
+        client = Mock()
+        client.keep_open = True
+        self.server.cube_client = client
+
+        with self.request_json(
+            "/api/connection/mode",
+            "POST",
+            {"mode": "ad_hoc"},
+        ) as response:
+            result = json.loads(response.read())
+
+        self.assertEqual(result, {"connection_mode": "ad_hoc"})
+        self.assertFalse(client.keep_open)
+        client.close.assert_called_once()
+
+    def test_connection_mode_can_switch_to_persistent_immediately(self):
+        client = Mock()
+        client.keep_open = False
+        self.server.cube_client = client
+
+        with self.request_json(
+            "/api/connection/mode",
+            "POST",
+            {"mode": "persistent"},
+        ) as response:
+            result = json.loads(response.read())
+
+        self.assertEqual(result, {"connection_mode": "persistent"})
+        self.assertTrue(client.keep_open)
+        client.close.assert_not_called()
+
+    def test_connection_mode_rejects_unknown_mode(self):
+        with self.assertRaises(HTTPError) as error:
+            self.request_json(
+                "/api/connection/mode",
+                "POST",
+                {"mode": "never"},
+            )
+
+        self.assertEqual(error.exception.code, 400)
 
     def test_connection_refusal_notifies_auto_discovery(self):
         on_connection_refused = Mock()

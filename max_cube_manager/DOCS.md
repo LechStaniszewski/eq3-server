@@ -63,7 +63,11 @@ already paired with the Cube. Newly paired thermostats are discovered
 automatically during the next status refresh (within about one minute).
 Each thermostat also has a valve-position sensor reported as a percentage.
 Temperature and Auto/Manual mode can be controlled from Home Assistant. The
-add-on must be running so the integration can reach its internal API.
+add-on must be running so the integration can reach its internal API. The Cube
+device also has a **Connection mode** select: **Persistent** keeps one TCP
+connection open and refreshes status over it; **Ad hoc** opens and closes a
+connection for each operation. The change applies immediately and requires app
+version 0.1.39 or newer.
 
 Climate entity names use `room_name_device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync
