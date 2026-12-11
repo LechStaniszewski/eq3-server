@@ -1,6 +1,6 @@
 import base64
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from .maxcube import (
     CubeClient,
@@ -87,6 +87,75 @@ class CubeMessageTests(unittest.TestCase):
         for message in ("m:01\r\nn:", "é"):
             with self.subTest(message=message), self.assertRaises(ValueError):
                 cube.exchange_message(message)
+
+    def test_persistent_client_refreshes_without_reconnecting(self):
+        cube_socket = Mock()
+        cube_file = Mock()
+        cube_socket.makefile.return_value = cube_file
+        cube_file.readline.side_effect = [
+            b"H:SERIAL,000000,0102\r\n",
+            b"L:\r\n",
+            b"L:\r\n",
+            b"L:\r\n",
+        ]
+        cube = CubeClient("192.0.2.1", keep_open=True)
+
+        with patch(
+            "max_cube_manager.maxcube.socket.create_connection",
+            return_value=cube_socket,
+        ) as create_connection:
+            with cube:
+                cube.refresh()
+            with cube:
+                cube.refresh()
+
+            create_connection.assert_called_once_with(
+                ("192.0.2.1", 62910),
+                timeout=5.0,
+            )
+            self.assertEqual(
+                cube_socket.sendall.call_args_list,
+                [call(b"l:\r\n"), call(b"l:\r\n")],
+            )
+            cube_file.close.assert_not_called()
+            cube.close()
+
+        cube_file.close.assert_called_once()
+
+    def test_persistent_client_reconnects_after_cube_closes_socket(self):
+        first_socket = Mock()
+        first_file = Mock()
+        first_socket.makefile.return_value = first_file
+        first_file.readline.side_effect = [
+            b"H:OLD,000000,0102\r\n",
+            b"L:\r\n",
+            b"",
+        ]
+        second_socket = Mock()
+        second_file = Mock()
+        second_socket.makefile.return_value = second_file
+        second_file.readline.side_effect = [
+            b"H:NEW,000000,0102\r\n",
+            b"L:\r\n",
+            b"L:\r\n",
+        ]
+        cube = CubeClient("192.0.2.1", keep_open=True)
+
+        with patch(
+            "max_cube_manager.maxcube.socket.create_connection",
+            side_effect=[first_socket, second_socket],
+        ) as create_connection:
+            with self.assertRaisesRegex(CubeError, "closed the connection"):
+                with cube:
+                    cube.refresh()
+
+            cube.devices["STALE"] = {"address": "STALE"}
+            with cube:
+                cube.refresh()
+
+        self.assertEqual(create_connection.call_count, 2)
+        self.assertEqual(cube.info["serial"], "NEW")
+        self.assertNotIn("STALE", cube.devices)
 
 
 class CubeStatusTests(unittest.TestCase):
@@ -349,6 +418,24 @@ class SetpointTests(unittest.TestCase):
 
 
 class ScheduleTests(unittest.TestCase):
+    def test_schedule_write_updates_cached_schedule(self):
+        cube = MemoryCubeClient()
+        cube.devices["19EF41"] = {"address": "19EF41", "type_code": 2, "room_id": 0}
+        schedule = {
+            day: [(16 * 60 * 60, 21.0)]
+            for day in DAY_ORDER
+        }
+
+        cube.set_schedule("19EF41", schedule)
+
+        self.assertEqual(
+            cube.devices["19EF41"]["schedule"]["Mo"],
+            [
+                {"time": 16 * 60 * 60, "temperature": 21.0},
+                {"time": 24 * 60 * 60, "temperature": 21.0},
+            ],
+        )
+
     def test_schedule_error_includes_cube_rejection_response(self):
         cube = MemoryCubeClient()
         cube.devices["19EF41"] = {"address": "19EF41", "type_code": 2, "room_id": 0}

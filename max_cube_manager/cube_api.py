@@ -81,7 +81,8 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
             return
         try:
             with self.server.cube_lock:
-                with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
+                with self.server.get_cube_client() as cube:
+                    cube.refresh()
                     snapshot = cube.snapshot()
                 radio = self.server.get_radio_state()
                 ha_devices = self.server.get_ha_devices()
@@ -123,7 +124,8 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 message = self._read_message()
                 started = time.monotonic()
                 with self.server.cube_lock:
-                    with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
+                    with self.server.get_cube_client() as cube:
+                        cube.refresh()
                         reply = cube.exchange_message(message)
                 if self.server.debug:
                     _LOGGER.debug(
@@ -165,7 +167,8 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 return
             data = self._read_json()
             with self.server.cube_lock:
-                with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
+                with self.server.get_cube_client() as cube:
+                    cube.refresh()
                     try:
                         if action == "setpoint":
                             result = cube.set_thermostat_temperature(
@@ -208,6 +211,7 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         on_connection_refused: Callable[[BaseException], None] | None = None,
         auto_discover_cube: bool = False,
         set_cube_host: Callable[[str], None] | None = None,
+        cube_client: CubeClient | None = None,
     ) -> None:
         super().__init__(address, CubeMessageAPIHandler)
         self.cube_host = cube_host
@@ -224,6 +228,12 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         self.on_connection_refused = on_connection_refused
         self.auto_discover_cube = auto_discover_cube
         self.set_cube_host = set_cube_host
+        self.cube_client = cube_client
+
+    def get_cube_client(self) -> CubeClient:
+        if self.cube_client is not None:
+            return self.cube_client
+        return CubeClient(self.cube_host, self.cube_port)
 
     def report_cube_error(self, error: BaseException) -> None:
         if isinstance(error, ConnectionRefusedError) and self.on_connection_refused:

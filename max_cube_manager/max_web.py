@@ -51,7 +51,11 @@ class HourlyAutoModeJob:
 
     def _run_cube_operation(self, callback):
         with self.server.cube_lock:
-            with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
+            cube_client = getattr(self.server, "cube_client", None)
+            if cube_client is None:
+                cube_client = CubeClient(self.server.cube_host, self.server.cube_port)
+            with cube_client as cube:
+                cube.refresh()
                 try:
                     return callback(cube)
                 finally:
@@ -152,7 +156,11 @@ class CubeAutoDiscoveryJob:
 
         with self.server.cube_lock:
             previous_host = self.server.cube_host
-            self.server.cube_host = host
+            set_cube_host = getattr(self.server, "set_cube_host", None)
+            if set_cube_host is not None:
+                set_cube_host(host)
+            else:
+                self.server.cube_host = host
             if self.on_host_change is not None:
                 self.on_host_change(host)
         _LOGGER.info(
@@ -330,6 +338,7 @@ class CubeWebServer(ThreadingHTTPServer):
         super().__init__(address, handler)
         self.cube_host = cube_host
         self.cube_port = cube_port
+        self.cube_client = CubeClient(cube_host, cube_port, keep_open=True)
         self.allow_home_assistant_ingress = allow_home_assistant_ingress
         self.debug = debug
         self.cube_lock = threading.Lock()
@@ -345,6 +354,14 @@ class CubeWebServer(ThreadingHTTPServer):
     def report_cube_error(self, error: BaseException) -> None:
         if isinstance(error, ConnectionRefusedError) and self.auto_discovery_job is not None:
             self.auto_discovery_job.notify_connection_refused()
+
+    def set_cube_host(self, host: str) -> None:
+        self.cube_client.set_host(host)
+        self.cube_host = host
+
+    def server_close(self) -> None:
+        self.cube_client.close()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -440,14 +457,18 @@ class Handler(BaseHTTPRequestHandler):
         started = time.monotonic()
         if self.server.debug:
             _LOGGER.debug(
-                "Connecting to MAX! Cube %s:%d for %s",
+                "Using MAX! Cube connection to %s:%d for %s",
                 self.server.cube_host,
                 self.server.cube_port,
                 action,
             )
         with self.server.cube_lock:
             try:
-                with CubeClient(self.server.cube_host, self.server.cube_port) as cube:
+                cube_client = getattr(self.server, "cube_client", None)
+                if cube_client is None:
+                    cube_client = CubeClient(self.server.cube_host, self.server.cube_port)
+                with cube_client as cube:
+                    cube.refresh()
                     try:
                         result = callback(cube)
                     finally:
@@ -732,7 +753,7 @@ def main(
             def set_cube_host(host: str) -> None:
                 if on_cube_host_changed is not None:
                     on_cube_host_changed(host)
-                server.cube_host = host
+                server.set_cube_host(host)
 
             message_api_server = CubeMessageAPIServer(
                 ("0.0.0.0", CUBE_MESSAGE_API_PORT),
@@ -748,6 +769,7 @@ def main(
                 on_connection_refused=server.report_cube_error,
                 auto_discover_cube=args.auto_discover_cube,
                 set_cube_host=set_cube_host,
+                cube_client=server.cube_client,
             )
         if args.auto_discover_cube and not args.home_assistant_ingress:
             auto_discovery_job = CubeAutoDiscoveryJob(

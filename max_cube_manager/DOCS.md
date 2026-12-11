@@ -4,6 +4,10 @@ The app provides the MAX! Cube Manager web interface inside Home Assistant.
 Home Assistant ingress handles authentication; the app does not open a port on
 the host or require a separate login.
 
+The app keeps one TCP connection open to the Cube and refreshes thermostat
+status over that connection. If the Cube or network closes it, the app reconnects
+on the next operation.
+
 ## Setup
 
 1. Copy this project folder into Home Assistant's `local_apps` folder, for

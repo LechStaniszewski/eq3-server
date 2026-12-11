@@ -20,6 +20,7 @@ class FakeCube:
         self.saved_schedules = []
         self.updates = []
         self.snapshot_count = 0
+        self.refresh_count = 0
         self.radio_state = {"duty_cycle": 100, "status": 1, "free_slots": 0, "updated_at": 1}
         self.rooms = {1: {"id": 1}, 7: {"id": 7}}
         self.devices = {
@@ -38,6 +39,9 @@ class FakeCube:
             {"address": addr, "status": {"mode": "manual"}}
             for addr in self.devices
         ]}
+
+    def refresh(self):
+        self.refresh_count += 1
 
     def set_schedule(self, address, schedule):
         self.saved_schedules.append((address, schedule))
@@ -104,6 +108,7 @@ class WebScheduleTests(unittest.TestCase):
             handler._with_cube(lambda client: None)
 
         self.assertEqual(handler.server.radio_state, cube.radio_state)
+        self.assertEqual(cube.refresh_count, 1)
 
     def test_radio_state_route_returns_last_cube_response(self):
         handler = object.__new__(Handler)

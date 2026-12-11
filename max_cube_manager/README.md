@@ -14,6 +14,8 @@ local testing.
 Before starting the app, set **MAX! Cube address** in its configuration to the
 Cube's IPv4 address or host name. The app uses bridged networking, so it does
 not rely on LAN UDP broadcast discovery. The default Cube TCP port is `62910`.
+The app reuses one open Cube connection for state requests and reconnects if the
+Cube or network closes it.
 Optionally enable **Auto-discover Cube after connection refused** to have the
 companion Home Assistant integration refresh a changed Cube IP; discovery
 retries every 10 minutes until the Cube is found, then saves its address to the

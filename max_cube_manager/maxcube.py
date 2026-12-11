@@ -179,11 +179,13 @@ class CubeClient:
         port: int = DEFAULT_PORT,
         timeout: float = 5.0,
         pair_timeout: float = 60.0,
+        keep_open: bool = False,
     ) -> None:
         self.host = host
         self.port = int(port)
         self.timeout = float(timeout)
         self.pair_timeout = float(pair_timeout)
+        self.keep_open = keep_open
         self.sock: socket.socket | None = None
         self._file = None
         self.info: Dict[str, Any] = {}
@@ -198,22 +200,40 @@ class CubeClient:
         return self
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
-        self.close()
+        if not self.keep_open:
+            self.close()
 
     def connect(self) -> None:
         if self.sock is not None:
             return
+        self._clear_state()
         if self.host is None:
             self.host, self.info = discover_cube(timeout=self.timeout)
 
         try:
             self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
             self.sock.settimeout(self.timeout)
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             self._file = self.sock.makefile("rb")
             self._read_initial_state()
         except Exception:
             self.close()
             raise
+
+    def set_host(self, host: str) -> None:
+        if host == self.host:
+            return
+        self.close()
+        self.host = host
+        self._clear_state()
+
+    def _clear_state(self) -> None:
+        self.info.clear()
+        self.rooms.clear()
+        self.devices.clear()
+        self.radio_state = None
+        self._metadata_parts.clear()
+        self._metadata_count = 0
 
     def close(self) -> None:
         if self._file is not None:
@@ -226,13 +246,17 @@ class CubeClient:
     def _read_line(self, timeout: float | None = None) -> bytes:
         if self.sock is None or self._file is None:
             raise CubeError("Not connected to a MAX! Cube")
-        if timeout is not None:
-            self.sock.settimeout(timeout)
         try:
+            self.sock.settimeout(self.timeout if timeout is None else timeout)
             line = self._file.readline()
         except socket.timeout as exc:
+            self.close()
             raise CubeError("Timed out waiting for the MAX! Cube") from exc
+        except OSError:
+            self.close()
+            raise
         if not line:
+            self.close()
             raise CubeError("The MAX! Cube closed the connection")
         return line.rstrip(b"\r\n")
 
@@ -422,10 +446,18 @@ class CubeClient:
     def _send(self, payload: bytes) -> None:
         if self.sock is None:
             raise CubeError("Not connected to a MAX! Cube")
-        self.sock.sendall(payload)
+        try:
+            self.sock.sendall(payload)
+        except OSError:
+            self.close()
+            raise
 
     def _send_line(self, line: bytes) -> None:
         self._send(line + b"\r\n")
+
+    def refresh(self) -> None:
+        self._send_line(b"l:")
+        self._parse_status(self._wait_for(b"L:"))
 
     def exchange_message(self, message: str) -> str:
         self._send_line(encode_cube_message(message))
@@ -436,10 +468,13 @@ class CubeClient:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                self.close()
                 raise CubeError(f"Timed out waiting for Cube response {prefix.decode('ascii')}")
             line = self._read_line(timeout=remaining)
             if line.startswith(prefix):
                 return line[len(prefix):]
+            if line.startswith(b"L:"):
+                self._parse_status(line[2:])
 
     def _write_metadata(self) -> None:
         metadata = bytearray(b"V\x02")
@@ -838,6 +873,16 @@ class CubeClient:
                     packet,
                     f"schedule update for thermostat {address} on {day_name}",
                 )
+        updated_schedule = {}
+        for day in DAY_ORDER:
+            points = list(schedule[day])
+            if points[-1][0] < 24 * 60 * 60:
+                points.append((24 * 60 * 60, points[-1][1]))
+            updated_schedule[day] = [
+                {"time": int(seconds), "temperature": float(temperature)}
+                for seconds, temperature in points
+            ]
+        device["schedule"] = updated_schedule
 
 
 def _clean_name(value: str) -> str:

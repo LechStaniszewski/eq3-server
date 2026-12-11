@@ -13,6 +13,7 @@ class FakeCube:
         self.messages = []
         self.temperature_command = None
         self.mode_command = None
+        self.refresh_count = 0
 
     def __enter__(self):
         return self
@@ -26,6 +27,9 @@ class FakeCube:
 
     def snapshot(self):
         return {"cube": {"serial": "NEQ1234567"}, "rooms": [], "thermostats": []}
+
+    def refresh(self):
+        self.refresh_count += 1
 
     def set_thermostat_temperature(self, address, temperature):
         self.temperature_command = (address, temperature)
@@ -90,6 +94,7 @@ class CubeMessageAPITests(unittest.TestCase):
                 result = json.loads(response.read())
 
         self.assertEqual(result["cube"]["serial"], "NEQ1234567")
+        self.assertEqual(cube.refresh_count, 1)
 
     def test_connection_refusal_notifies_auto_discovery(self):
         on_connection_refused = Mock()
