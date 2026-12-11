@@ -12,6 +12,10 @@ from .const import API_PORT
 class MaxCubeApiError(Exception):
     """Raised when the MAX! Cube Manager app cannot be reached."""
 
+    def __init__(self, message: str, auto_discover_cube: bool = False) -> None:
+        super().__init__(message)
+        self.auto_discover_cube = auto_discover_cube
+
 
 class MaxCubeApi:
     def __init__(self, session: ClientSession, host: str, port: int = API_PORT) -> None:
@@ -41,6 +45,9 @@ class MaxCubeApi:
     async def async_set_ha_devices(self, devices: dict[str, Any]) -> None:
         await self._request("POST", "/api/devices", devices)
 
+    async def async_set_cube_host(self, host: str) -> None:
+        await self._request("POST", "/api/cube/host", {"host": host})
+
     async def _request(
         self,
         method: str,
@@ -59,7 +66,10 @@ class MaxCubeApi:
                     raise MaxCubeApiError("The app returned an invalid response")
                 if response.status >= 400:
                     message = data.get("error", f"HTTP {response.status}")
-                    raise MaxCubeApiError(str(message))
+                    raise MaxCubeApiError(
+                        str(message),
+                        auto_discover_cube=data.get("auto_discover_cube") is True,
+                    )
                 return data
         except (ClientError, TimeoutError, ValueError) as exc:
             raise MaxCubeApiError(str(exc)) from exc

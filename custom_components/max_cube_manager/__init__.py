@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import time
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,7 +16,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import slugify
 
 from .api import MaxCubeApi, MaxCubeApiError
-from .const import DOMAIN, PLATFORMS, UPDATE_INTERVAL
+from .const import CUBE_DISCOVERY_RETRY_INTERVAL, DOMAIN, PLATFORMS, UPDATE_INTERVAL
+from .discovery import CubeDiscoveryError, discover_cube
 from .naming import thermostat_names
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +37,7 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         self.serial = serial
         self.config_entry_id = config_entry_id
         self.cube_device_id: str | None = None
+        self._last_cube_discovery_attempt: float | None = None
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -45,7 +49,14 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         try:
             state = await self.api.async_get_state()
         except MaxCubeApiError as exc:
+            if exc.auto_discover_cube:
+                state = await self._async_discover_cube()
+                if state is not None:
+                    return self._validate_cube_state(state)
             raise UpdateFailed(str(exc)) from exc
+        return self._validate_cube_state(state)
+
+    def _validate_cube_state(self, state: dict[str, Any]) -> dict[str, Any]:
         if state["cube"].get("serial") != self.serial:
             raise UpdateFailed("The configured app is now connected to a different MAX! Cube")
         if self.data is not None and state.get("ha_devices") != self._current_ha_devices(state):
@@ -57,6 +68,39 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         )
         if sync_names:
             self.sync_thermostat_names(state)
+        return state
+
+    async def _async_discover_cube(self) -> dict[str, Any] | None:
+        now = time.monotonic()
+        if (
+            self._last_cube_discovery_attempt is not None
+            and now - self._last_cube_discovery_attempt
+            < CUBE_DISCOVERY_RETRY_INTERVAL.total_seconds()
+        ):
+            return None
+        self._last_cube_discovery_attempt = now
+
+        try:
+            host = await self.hass.async_add_executor_job(
+                partial(discover_cube, expected_serial=self.serial)
+            )
+        except (CubeDiscoveryError, OSError) as exc:
+            _LOGGER.warning("Home Assistant could not discover the MAX! Cube: %s", exc)
+            return None
+
+        try:
+            await self.api.async_set_cube_host(host)
+        except MaxCubeApiError as exc:
+            _LOGGER.warning("Could not update the app with discovered Cube address: %s", exc)
+            return None
+
+        try:
+            state = await self.api.async_get_state()
+        except MaxCubeApiError as exc:
+            _LOGGER.warning("Could not read Cube state after discovery: %s", exc)
+            return None
+
+        _LOGGER.info("Updated MAX! Cube address in the app to %s", host)
         return state
 
     def sync_thermostat_names(self, state: dict[str, Any] | None = None) -> None:

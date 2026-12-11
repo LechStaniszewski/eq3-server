@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import time
@@ -86,7 +87,10 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 ha_devices = self.server.get_ha_devices()
         except (CubeError, OSError) as exc:
             self.server.report_cube_error(exc)
-            self._send_json(502, {"error": str(exc)})
+            payload: Dict[str, Any] = {"error": str(exc)}
+            if isinstance(exc, ConnectionRefusedError):
+                payload["auto_discover_cube"] = self.server.auto_discover_cube
+            self._send_json(502, payload)
             return
         snapshot["radio"] = dict(radio) if radio is not None else None
         snapshot["ha_devices"] = dict(ha_devices) if ha_devices is not None else None
@@ -96,6 +100,25 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         try:
+            if path == "/api/cube/host":
+                if not self.server.auto_discover_cube:
+                    self._send_json(403, {"error": "Cube auto-discovery is disabled"})
+                    return
+                data = self._read_json()
+                host = data.get("host")
+                if not isinstance(host, str):
+                    raise ValueError("A Cube IPv4 address is required")
+                try:
+                    host = str(ipaddress.IPv4Address(host))
+                except ipaddress.AddressValueError as exc:
+                    raise ValueError("A valid Cube IPv4 address is required") from exc
+                with self.server.cube_lock:
+                    self.server.cube_host = host
+                    if self.server.set_cube_host is not None:
+                        self.server.set_cube_host(host)
+                self._send_json(200, {"host": host})
+                return
+
             if path == "/api/cube/message":
                 message = self._read_message()
                 started = time.monotonic()
@@ -183,6 +206,8 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         set_ha_devices=None,
         sync_thermostat_names: bool = False,
         on_connection_refused: Callable[[BaseException], None] | None = None,
+        auto_discover_cube: bool = False,
+        set_cube_host: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(address, CubeMessageAPIHandler)
         self.cube_host = cube_host
@@ -197,6 +222,8 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         self._set_ha_devices = set_ha_devices
         self.sync_thermostat_names = sync_thermostat_names
         self.on_connection_refused = on_connection_refused
+        self.auto_discover_cube = auto_discover_cube
+        self.set_cube_host = set_cube_host
 
     def report_cube_error(self, error: BaseException) -> None:
         if isinstance(error, ConnectionRefusedError) and self.on_connection_refused:

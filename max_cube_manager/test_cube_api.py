@@ -94,6 +94,7 @@ class CubeMessageAPITests(unittest.TestCase):
     def test_connection_refusal_notifies_auto_discovery(self):
         on_connection_refused = Mock()
         self.server.on_connection_refused = on_connection_refused
+        self.server.auto_discover_cube = True
 
         with patch(
             "max_cube_manager.cube_api.CubeClient",
@@ -103,7 +104,36 @@ class CubeMessageAPITests(unittest.TestCase):
                 self.request_json("/api/state")
 
         self.assertEqual(error.exception.code, 502)
+        self.assertTrue(json.loads(error.exception.read())["auto_discover_cube"])
         on_connection_refused.assert_called_once()
+
+    def test_cube_host_endpoint_updates_active_web_server_host(self):
+        self.server.auto_discover_cube = True
+        set_cube_host = Mock()
+        self.server.set_cube_host = set_cube_host
+
+        with self.request_json(
+            "/api/cube/host",
+            "POST",
+            {"host": "192.0.2.44"},
+        ) as response:
+            result = json.loads(response.read())
+
+        self.assertEqual(result, {"host": "192.0.2.44"})
+        self.assertEqual(self.server.cube_host, "192.0.2.44")
+        set_cube_host.assert_called_once_with("192.0.2.44")
+
+    def test_cube_host_endpoint_rejects_non_ipv4_addresses(self):
+        self.server.auto_discover_cube = True
+
+        with self.assertRaises(HTTPError) as error:
+            self.request_json(
+                "/api/cube/host",
+                "POST",
+                {"host": "cube.local"},
+            )
+
+        self.assertEqual(error.exception.code, 400)
 
     def test_thermostat_setpoint_endpoint_forwards_temperature(self):
         cube = FakeCube()

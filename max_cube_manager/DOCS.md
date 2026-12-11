@@ -18,10 +18,11 @@ the host or require a separate login.
    thermostat and room name changes replace the corresponding Home Assistant
    device and entity names. This is disabled by default.
 6. Optionally enable **Auto-discover Cube after connection refused**. After a
-   refused Cube connection, the app searches for the Cube and retries discovery
-   every 10 minutes until it is found, then updates the active Cube address.
-   This is disabled by default and requires local-network UDP discovery to be
-   available to the app.
+   refused Cube connection, the companion Home Assistant integration searches
+   for the Cube from Home Assistant Core and retries every 10 minutes until it
+   is found, then updates the app's active Cube address. This is disabled by
+   default and requires the companion integration version 0.2.9 or newer to be
+   installed and running.
 7. Save the configuration, start the app, and open its web interface.
 
 Restart the app after changing its configuration.

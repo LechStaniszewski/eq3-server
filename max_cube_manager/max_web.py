@@ -740,8 +740,10 @@ def main(
                 set_ha_devices=lambda devices: setattr(server, "ha_devices", dict(devices)),
                 sync_thermostat_names=server.sync_thermostat_names,
                 on_connection_refused=server.report_cube_error,
+                auto_discover_cube=args.auto_discover_cube,
+                set_cube_host=lambda host: setattr(server, "cube_host", host),
             )
-        if args.auto_discover_cube:
+        if args.auto_discover_cube and not args.home_assistant_ingress:
             auto_discovery_job = CubeAutoDiscoveryJob(
                 server,
                 on_host_change=(
