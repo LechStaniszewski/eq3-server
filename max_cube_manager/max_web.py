@@ -23,6 +23,7 @@ else:
 _LOGGER = logging.getLogger(__name__)
 
 AUTO_MODE_INTERVAL_SECONDS = 60 * 60
+CUBE_DISCOVERY_RETRY_INTERVAL_SECONDS = 10 * 60
 POST_UPDATE_REFRESH_DELAY_SECONDS = 5
 
 
@@ -90,8 +91,91 @@ class HourlyAutoModeJob:
         while self.enabled and not self._stop.wait(self.interval_seconds):
             try:
                 self._switch_all_to_auto()
-            except (CubeError, OSError):
+            except (CubeError, OSError) as exc:
+                self.server.report_cube_error(exc)
                 _LOGGER.exception("Hourly Auto mode job failed")
+
+
+class CubeAutoDiscoveryJob:
+    def __init__(
+        self,
+        server,
+        interval_seconds: float = CUBE_DISCOVERY_RETRY_INTERVAL_SECONDS,
+        on_host_change: Callable[[str], None] | None = None,
+    ) -> None:
+        if interval_seconds <= 0:
+            raise ValueError("Cube discovery interval must be greater than zero")
+        self.server = server
+        self.interval_seconds = interval_seconds
+        self.on_host_change = on_host_change
+        self._condition = threading.Condition()
+        self._requested = False
+        self._recovering = False
+        self._stopping = False
+        self._thread = threading.Thread(
+            target=self._run,
+            name="cube-auto-discovery",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        with self._condition:
+            self._stopping = True
+            self._condition.notify_all()
+        if self._thread.ident is not None:
+            self._thread.join()
+
+    def notify_connection_refused(self) -> None:
+        with self._condition:
+            if not self._recovering:
+                self._requested = True
+                self._recovering = True
+                self._condition.notify_all()
+
+    def _wait_for_request(self) -> bool:
+        with self._condition:
+            self._condition.wait_for(lambda: self._requested or self._stopping)
+            if self._stopping:
+                return False
+            self._requested = False
+            return True
+
+    def _discover_cube(self) -> bool:
+        try:
+            host, _ = discover_cube()
+        except (CubeError, OSError) as exc:
+            _LOGGER.warning("MAX! Cube auto-discovery failed: %s", exc)
+            return False
+
+        with self.server.cube_lock:
+            previous_host = self.server.cube_host
+            self.server.cube_host = host
+            if self.on_host_change is not None:
+                self.on_host_change(host)
+        _LOGGER.info(
+            "MAX! Cube auto-discovered at %s (previous address: %s)",
+            host,
+            previous_host,
+        )
+        return True
+
+    def _run(self) -> None:
+        while self._wait_for_request():
+            while True:
+                if self._discover_cube():
+                    with self._condition:
+                        self._recovering = False
+                        self._requested = False
+                    break
+                with self._condition:
+                    if self._condition.wait_for(
+                        lambda: self._stopping,
+                        timeout=self.interval_seconds,
+                    ):
+                        return
 
 
 PAGE = r"""<!doctype html>
@@ -256,6 +340,11 @@ class CubeWebServer(ThreadingHTTPServer):
         self.auto_mode_enabled = auto_mode_enabled
         self.auto_mode_interval_seconds = auto_mode_interval_seconds
         self.auto_mode_job: HourlyAutoModeJob | None = None
+        self.auto_discovery_job: CubeAutoDiscoveryJob | None = None
+
+    def report_cube_error(self, error: BaseException) -> None:
+        if isinstance(error, ConnectionRefusedError) and self.auto_discovery_job is not None:
+            self.auto_discovery_job.notify_connection_refused()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -367,7 +456,8 @@ class Handler(BaseHTTPRequestHandler):
                                 self.server.radio_state,
                                 cube.radio_state,
                             )
-            except (CubeError, OSError):
+            except (CubeError, OSError) as exc:
+                self.server.report_cube_error(exc)
                 if self.server.debug:
                     _LOGGER.debug(
                         "MAX! Cube operation %s failed after %.3f seconds",
@@ -583,6 +673,7 @@ def main(
     parser.add_argument("--bind", default="127.0.0.1", help="Web bind address")
     parser.add_argument("--port", type=int, default=8765, help="Web server port")
     parser.add_argument("--disable-auto-mode", action="store_true")
+    parser.add_argument("--auto-discover-cube", action="store_true")
     parser.add_argument("--sync-thermostat-names", action="store_true")
     parser.add_argument("--auto-mode-interval-hours", type=int, default=1)
     parser.add_argument(
@@ -611,6 +702,7 @@ def main(
     server = None
     message_api_server = None
     auto_mode_job = None
+    auto_discovery_job = None
     try:
         cube_host = args.cube_host or discover_cube()[0]
         server = CubeWebServer(
@@ -647,7 +739,18 @@ def main(
                 get_ha_devices=lambda: server.ha_devices,
                 set_ha_devices=lambda devices: setattr(server, "ha_devices", dict(devices)),
                 sync_thermostat_names=server.sync_thermostat_names,
+                on_connection_refused=server.report_cube_error,
             )
+        if args.auto_discover_cube:
+            auto_discovery_job = CubeAutoDiscoveryJob(
+                server,
+                on_host_change=(
+                    lambda host: setattr(message_api_server, "cube_host", host)
+                    if message_api_server is not None
+                    else None
+                ),
+            )
+            server.auto_discovery_job = auto_discovery_job
     except (CubeError, OSError, ValueError) as exc:
         if message_api_server is not None:
             message_api_server.server_close()
@@ -665,6 +768,8 @@ def main(
     api_thread = None
     try:
         auto_mode_job.start()
+        if auto_discovery_job is not None:
+            auto_discovery_job.start()
         if message_api_server is not None:
             api_thread = threading.Thread(
                 target=message_api_server.serve_forever,
@@ -684,6 +789,8 @@ def main(
     finally:
         if auto_mode_job is not None:
             auto_mode_job.stop()
+        if auto_discovery_job is not None:
+            auto_discovery_job.stop()
         if message_api_server is not None:
             if api_thread is not None and api_thread.is_alive():
                 message_api_server.shutdown()

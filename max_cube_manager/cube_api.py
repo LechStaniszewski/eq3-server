@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 from urllib.parse import urlsplit
 
 if __package__:
@@ -85,6 +85,7 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 radio = self.server.get_radio_state()
                 ha_devices = self.server.get_ha_devices()
         except (CubeError, OSError) as exc:
+            self.server.report_cube_error(exc)
             self._send_json(502, {"error": str(exc)})
             return
         snapshot["radio"] = dict(radio) if radio is not None else None
@@ -160,6 +161,7 @@ class CubeMessageAPIHandler(BaseHTTPRequestHandler):
                 _LOGGER.debug("Rejected Cube API request: %s", exc)
             self._send_json(400, {"error": str(exc)})
         except (CubeError, OSError) as exc:
+            self.server.report_cube_error(exc)
             if self.server.debug:
                 _LOGGER.debug("Cube API operation failed", exc_info=True)
             self._send_json(502, {"error": str(exc)})
@@ -180,6 +182,7 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         get_ha_devices=None,
         set_ha_devices=None,
         sync_thermostat_names: bool = False,
+        on_connection_refused: Callable[[BaseException], None] | None = None,
     ) -> None:
         super().__init__(address, CubeMessageAPIHandler)
         self.cube_host = cube_host
@@ -193,6 +196,11 @@ class CubeMessageAPIServer(ThreadingHTTPServer):
         self._get_ha_devices = get_ha_devices
         self._set_ha_devices = set_ha_devices
         self.sync_thermostat_names = sync_thermostat_names
+        self.on_connection_refused = on_connection_refused
+
+    def report_cube_error(self, error: BaseException) -> None:
+        if isinstance(error, ConnectionRefusedError) and self.on_connection_refused:
+            self.on_connection_refused(error)
 
     def get_radio_state(self) -> Dict[str, Any] | None:
         if self._get_radio_state is not None:

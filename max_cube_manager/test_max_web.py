@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from .max_web import (
+    CubeAutoDiscoveryJob,
     Handler,
     HourlyAutoModeJob,
     PAGE,
@@ -91,6 +92,7 @@ class WebScheduleTests(unittest.TestCase):
             cube_port=62910,
             debug=False,
             radio_state=None,
+            report_cube_error=lambda _error: None,
         )
         return handler
 
@@ -445,6 +447,65 @@ class HourlyAutoModeJobTests(unittest.TestCase):
         self.assertIn('id="copy-schedule-button"', PAGE)
         self.assertIn("copyDaySchedule", PAGE)
         self.assertIn('"Copy day"', PAGE)
+
+
+class CubeAutoDiscoveryJobTests(unittest.TestCase):
+    def test_connection_refusal_triggers_discovery_and_updates_cube_host(self):
+        server = SimpleNamespace(cube_lock=threading.Lock(), cube_host="192.0.2.1")
+        host_updated = threading.Event()
+        changed_hosts = []
+
+        def update_host(host):
+            changed_hosts.append(host)
+            host_updated.set()
+
+        job = CubeAutoDiscoveryJob(
+            server,
+            interval_seconds=1,
+            on_host_change=update_host,
+        )
+
+        with patch(
+            "max_cube_manager.max_web.discover_cube",
+            return_value=("192.0.2.2", {}),
+        ) as discover:
+            job.start()
+            job.notify_connection_refused()
+            try:
+                self.assertTrue(host_updated.wait(1))
+            finally:
+                job.stop()
+
+        discover.assert_called_once_with()
+        self.assertEqual(server.cube_host, "192.0.2.2")
+        self.assertEqual(changed_hosts, ["192.0.2.2"])
+
+    def test_discovery_retries_after_the_configured_interval(self):
+        server = SimpleNamespace(cube_lock=threading.Lock(), cube_host="192.0.2.1")
+        attempts = 0
+        host_updated = threading.Event()
+
+        def discover():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise CubeError("No MAX! Cube found")
+            return "192.0.2.2", {}
+
+        job = CubeAutoDiscoveryJob(
+            server,
+            interval_seconds=0.01,
+            on_host_change=lambda _host: host_updated.set(),
+        )
+        with patch("max_cube_manager.max_web.discover_cube", side_effect=discover):
+            job.start()
+            job.notify_connection_refused()
+            try:
+                self.assertTrue(host_updated.wait(1))
+            finally:
+                job.stop()
+
+        self.assertEqual(attempts, 2)
 
 
 if __name__ == "__main__":

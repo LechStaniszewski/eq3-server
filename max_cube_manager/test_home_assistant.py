@@ -72,6 +72,15 @@ class HomeAssistantAppTests(unittest.TestCase):
         self.assertIn("--auto-mode-interval-hours", args)
         self.assertEqual(args[args.index("--auto-mode-interval-hours") + 1], "1")
         self.assertNotIn("--disable-auto-mode", args)
+        self.assertNotIn("--auto-discover-cube", args)
+
+    def test_cube_auto_discovery_can_be_enabled_from_app_configuration(self):
+        args = build_web_args({
+            "cube_host": "192.0.2.10",
+            "auto_discover_cube": True,
+        })
+
+        self.assertIn("--auto-discover-cube", args)
 
     def test_auto_mode_configuration_can_disable_job_and_set_period(self):
         args = build_web_args({
@@ -86,6 +95,7 @@ class HomeAssistantAppTests(unittest.TestCase):
     def test_rejects_invalid_auto_mode_options(self):
         invalid_options = (
             {"auto_mode_enabled": "yes"},
+            {"auto_discover_cube": "yes"},
             {"auto_mode_interval_hours": 0},
             {"auto_mode_interval_hours": 25},
             {"auto_mode_interval_hours": True},

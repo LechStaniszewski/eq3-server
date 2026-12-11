@@ -3,7 +3,7 @@ import threading
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from .cube_api import CubeMessageAPIServer, merge_radio_state
 
@@ -90,6 +90,20 @@ class CubeMessageAPITests(unittest.TestCase):
                 result = json.loads(response.read())
 
         self.assertEqual(result["cube"]["serial"], "NEQ1234567")
+
+    def test_connection_refusal_notifies_auto_discovery(self):
+        on_connection_refused = Mock()
+        self.server.on_connection_refused = on_connection_refused
+
+        with patch(
+            "max_cube_manager.cube_api.CubeClient",
+            side_effect=ConnectionRefusedError("connection refused"),
+        ):
+            with self.assertRaises(HTTPError) as error:
+                self.request_json("/api/state")
+
+        self.assertEqual(error.exception.code, 502)
+        on_connection_refused.assert_called_once()
 
     def test_thermostat_setpoint_endpoint_forwards_temperature(self):
         cube = FakeCube()

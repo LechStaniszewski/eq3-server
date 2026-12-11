@@ -64,6 +64,10 @@ def build_web_args(options: Dict[str, Any]) -> List[str]:
     if not isinstance(sync_thermostat_names, bool):
         raise ValueError("Sync thermostat names must be true or false")
 
+    auto_discover_cube = options.get("auto_discover_cube", False)
+    if not isinstance(auto_discover_cube, bool):
+        raise ValueError("Auto-discover Cube must be true or false")
+
     args = [
         "--cube-host",
         cube_host.strip(),
@@ -83,6 +87,8 @@ def build_web_args(options: Dict[str, Any]) -> List[str]:
         args.append("--disable-auto-mode")
     if sync_thermostat_names:
         args.append("--sync-thermostat-names")
+    if auto_discover_cube:
+        args.append("--auto-discover-cube")
     return args
 
 
