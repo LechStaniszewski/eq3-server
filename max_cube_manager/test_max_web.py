@@ -415,11 +415,14 @@ class HourlyAutoModeJobTests(unittest.TestCase):
 
         with patch("max_cube_manager.max_web.CubeClient", return_value=cube):
             with patch.object(job._stop, "wait", return_value=False) as wait:
-                job._switch_all_to_auto()
+                with self.assertLogs("max_cube_manager.max_web", level="INFO") as captured:
+                    job._switch_all_to_auto()
 
         self.assertEqual(cube.updates, [("all_mode", "auto")])
         self.assertEqual(cube.snapshot_count, 2)
         wait.assert_called_once_with(5)
+        self.assertTrue(any("Hourly Auto mode job started" in line for line in captured.output))
+        self.assertTrue(any("job completed; switched 1 thermostat(s)" in line for line in captured.output))
 
     def test_hourly_job_skips_when_all_already_auto(self):
         cube = FakeCube()
@@ -439,11 +442,14 @@ class HourlyAutoModeJobTests(unittest.TestCase):
 
         with patch("max_cube_manager.max_web.CubeClient", return_value=cube):
             with patch.object(job._stop, "wait", return_value=False) as wait:
-                job._switch_all_to_auto()
+                with self.assertLogs("max_cube_manager.max_web", level="INFO") as captured:
+                    job._switch_all_to_auto()
 
         self.assertEqual(cube.updates, [])
         self.assertEqual(cube.snapshot_count, 1)
         wait.assert_not_called()
+        self.assertTrue(any("Hourly Auto mode job started" in line for line in captured.output))
+        self.assertTrue(any("all thermostats are already in Auto" in line for line in captured.output))
 
     def test_hourly_job_notifies_home_assistant_when_mode_change_partially_fails(self):
         failure = CubeError("Mode change partially applied to 19EF41; failed for 1A6878")

@@ -19,8 +19,8 @@ on the next operation.
 4. **Automatically restore Auto mode** is enabled by default. It switches
    thermostats left in Manual mode back to Auto at the configured interval
    (default: one hour). A failed or partially applied reset creates a Home
-   Assistant persistent notification. Disable it to keep thermostats in Manual
-   mode.
+   Assistant persistent notification. Each run is also recorded in the app
+   log. Disable it to keep thermostats in Manual mode.
 5. Optionally enable **Debug logging** to include HTTP request metadata and
    MAX! Cube operation timings and error details in the app log.
 6. Optionally enable **Sync thermostat names from MAX! Cube** to make Cube
