@@ -53,6 +53,10 @@ class FakeCube:
         self.updates.append(("thermostat_name", address, name))
         return {"address": address, "name": name, "room_id": 7}
 
+    def forget_thermostat(self, address):
+        self.updates.append(("forget_thermostat", address))
+        self.devices.pop(address, None)
+
     def rename_room(self, room_id, name):
         self.updates.append(("room_name", room_id, name))
         return {"id": room_id, "name": name}
@@ -178,6 +182,19 @@ class WebScheduleTests(unittest.TestCase):
             cube.updates,
             [("room", "19EF41", 7), ("thermostat_name", "19EF41", "North")],
         )
+
+    def test_thermostat_delete_forgets_thermostat_from_cube(self):
+        cube = FakeCube()
+        handler = self.make_handler()
+        handler.command = "DELETE"
+
+        with patch("max_cube_manager.max_web.CubeClient", return_value=cube):
+            result = handler._route_mutation("/api/thermostats/19ef41", {})
+
+        self.assertEqual(result["address"], "19EF41")
+        self.assertIn("removed from the Cube", result["message"])
+        self.assertEqual(cube.updates, [("forget_thermostat", "19EF41")])
+        self.assertNotIn("19EF41", cube.devices)
 
     def test_room_update_saves_name(self):
         cube = FakeCube()
@@ -399,7 +416,21 @@ class IngressFrontendTests(unittest.TestCase):
         self.assertNotIn("setInterval(refreshRadioStatus,2000)", PAGE)
         self.assertIn("setTimeout(resolve,5000)", PAGE)
         self.assertIn(".menu-content>input,.menu-content>select{grid-column:1}", PAGE)
-        self.assertIn(".menu-content>button:nth-of-type(3){grid-column:1/-1}", PAGE)
+        self.assertIn(
+            ".menu-content>button:nth-of-type(3),.menu-content>button.danger{grid-column:1/-1}",
+            PAGE,
+        )
+
+    def test_thermostat_options_include_confirmed_delete_action(self):
+        self.assertIn(
+            'window.confirm(`Delete ${name} (${device.address}) from the MAX! Cube? It will be unpaired;',
+            PAGE,
+        )
+        self.assertIn(
+            'mutate(`/api/thermostats/${device.address}`,"DELETE",{})',
+            PAGE,
+        )
+        self.assertIn('button("Delete thermostat",()=>deleteThermostat(device),"danger")', PAGE)
 
 
 class HourlyAutoModeJobTests(unittest.TestCase):
