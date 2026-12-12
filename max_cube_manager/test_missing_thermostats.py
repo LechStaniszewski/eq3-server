@@ -18,6 +18,7 @@ if _TRACKER_SPEC is None or _TRACKER_SPEC.loader is None:
 _TRACKER_MODULE = importlib.util.module_from_spec(_TRACKER_SPEC)
 _TRACKER_SPEC.loader.exec_module(_TRACKER_MODULE)
 MissingThermostatTracker = _TRACKER_MODULE.MissingThermostatTracker
+thermostat_availability = _TRACKER_MODULE.thermostat_availability
 
 
 class MissingThermostatTrackerTests(unittest.TestCase):
@@ -29,7 +30,14 @@ class MissingThermostatTrackerTests(unittest.TestCase):
         self.assertEqual(tracker.update(registered, set()), ([], []))
         newly_missing, recovered = tracker.update(registered, set())
 
-        self.assertEqual(newly_missing, [{"address": "1A6878", "name": "okno lewe"}])
+        self.assertEqual(
+            newly_missing,
+            [{
+                "address": "1A6878",
+                "name": "okno lewe",
+                "reason": "not reported by Cube",
+            }],
+        )
         self.assertEqual(recovered, [])
         self.assertEqual(tracker.devices, {"1A6878": newly_missing[0]})
         self.assertEqual(tracker.update(registered, set()), ([], []))
@@ -60,11 +68,19 @@ class MissingThermostatTrackerTests(unittest.TestCase):
         newly_missing, _ = tracker.update(registered, set())
         self.assertEqual(
             newly_missing,
-            [{"address": "1A6878", "name": "okno lewe"}],
+            [{
+                "address": "1A6878",
+                "name": "okno lewe",
+                "reason": "not reported by Cube",
+            }],
         )
 
     def test_confirmed_maintenance_devices_can_be_restored(self):
-        device = {"address": "1A6878", "name": "okno lewe"}
+        device = {
+            "address": "1A6878",
+            "name": "okno lewe",
+            "reason": "radio link error",
+        }
         tracker = MissingThermostatTracker([device])
 
         self.assertEqual(tracker.devices, {"1A6878": device})
@@ -76,3 +92,34 @@ class MissingThermostatTrackerTests(unittest.TestCase):
 
         self.assertEqual(tracker.update({}, {"1A6878"}), ([], ["1A6878"]))
         self.assertEqual(tracker.devices, {})
+
+    def test_radio_link_error_counts_as_unavailable(self):
+        available, reasons = thermostat_availability([
+            {
+                "address": "1A6878",
+                "type_code": 1,
+                "status": {"link_error": True},
+            },
+            {
+                "address": "19EF41",
+                "type_code": 2,
+                "status": {"link_error": False},
+            },
+        ])
+
+        self.assertEqual(available, {"19EF41"})
+        self.assertEqual(reasons, {"1A6878": "radio link error"})
+        tracker = MissingThermostatTracker()
+        registered = {"1A6878": "okno lewe"}
+        for _ in range(2):
+            tracker.update(registered, available, reasons)
+        newly_missing, _ = tracker.update(registered, available, reasons)
+        self.assertEqual(newly_missing[0]["reason"], "radio link error")
+
+    def test_status_without_link_flag_does_not_mark_device_unavailable(self):
+        available, reasons = thermostat_availability([
+            {"address": "1A6878", "type_code": 1, "status": {}},
+        ])
+
+        self.assertEqual(available, {"1A6878"})
+        self.assertEqual(reasons, {})

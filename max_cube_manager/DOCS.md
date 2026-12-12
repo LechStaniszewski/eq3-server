@@ -76,11 +76,13 @@ and closes a connection for each operation. The change applies immediately
 and requires app version 0.1.39 or newer.
 
 The Cube device also has a **Devices requiring maintenance** diagnostic sensor.
-Its state is the number of registered thermostats missing from three
-consecutive successful status refreshes; its `devices` attribute lists their
-names and addresses. The list persists across restarts. A persistent
-notification links to the maintenance dashboard when a thermostat meets this
-threshold and is dismissed when it returns.
+Its state is the number of registered thermostats missing from, or reporting a
+radio-link error in, three consecutive successful status refreshes; its
+`devices` attribute lists their names, addresses, and reason. The list persists
+across restarts. A persistent notification links to the maintenance dashboard
+when a thermostat meets this threshold and is dismissed when it returns. The
+sensor is attached to the Cube gateway device; add it to a card on the
+maintenance dashboard to display the list there.
 
 Climate entity names use `room_name device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync

@@ -1,10 +1,34 @@
-"""Track thermostats that are repeatedly absent from Cube state."""
+"""Track thermostats that are repeatedly unavailable in Cube state."""
 
 from __future__ import annotations
 
 from typing import Any
 
 MISSING_THERMOSTAT_REFRESHES = 3
+
+
+def thermostat_availability(
+    thermostats: list[Any],
+) -> tuple[set[str], dict[str, str]]:
+    available_addresses: set[str] = set()
+    unavailable_reasons: dict[str, str] = {}
+
+    for device in thermostats:
+        if (
+            not isinstance(device, dict)
+            or device.get("type_code") not in {1, 2, 3}
+            or not isinstance(device.get("address"), str)
+        ):
+            continue
+
+        address = device["address"].upper()
+        status = device.get("status")
+        if isinstance(status, dict) and status.get("link_error") is True:
+            unavailable_reasons[address] = "radio link error"
+        else:
+            available_addresses.add(address)
+
+    return available_addresses, unavailable_reasons
 
 
 class MissingThermostatTracker:
@@ -17,6 +41,11 @@ class MissingThermostatTracker:
             device["address"].upper(): {
                 "address": device["address"].upper(),
                 "name": device["name"],
+                "reason": (
+                    device["reason"]
+                    if isinstance(device.get("reason"), str)
+                    else "not reported by Cube"
+                ),
             }
             for device in devices or []
             if isinstance(device, dict)
@@ -28,9 +57,11 @@ class MissingThermostatTracker:
         self,
         registered_devices: dict[str, str],
         available_addresses: set[str],
+        unavailable_reasons: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, str]], list[str]]:
         newly_missing: list[dict[str, str]] = []
         recovered: list[str] = []
+        reasons = unavailable_reasons or {}
         tracked_devices = dict(registered_devices)
         for address, device in self.devices.items():
             tracked_devices.setdefault(address, device["name"])
@@ -48,7 +79,11 @@ class MissingThermostatTracker:
                 refreshes >= MISSING_THERMOSTAT_REFRESHES
                 and address not in self.devices
             ):
-                device = {"address": address, "name": name}
+                device = {
+                    "address": address,
+                    "name": name,
+                    "reason": reasons.get(address, "not reported by Cube"),
+                }
                 self.devices[address] = device
                 newly_missing.append(device)
 

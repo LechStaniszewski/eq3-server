@@ -28,7 +28,7 @@ from .const import (
     UPDATE_INTERVAL,
 )
 from .discovery import CubeDiscoveryError, discover_cube
-from .maintenance import MissingThermostatTracker
+from .maintenance import MissingThermostatTracker, thermostat_availability
 from .naming import thermostat_names
 
 _LOGGER = logging.getLogger(__name__)
@@ -137,16 +137,13 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         return registered
 
     async def async_track_missing_thermostats(self, state: dict[str, Any]) -> None:
-        available_addresses = {
-            device["address"].upper()
-            for device in state.get("thermostats", [])
-            if isinstance(device, dict)
-            and device.get("type_code") in {1, 2, 3}
-            and isinstance(device.get("address"), str)
-        }
+        available_addresses, unavailable_reasons = thermostat_availability(
+            state.get("thermostats", [])
+        )
         newly_missing, recovered = self._missing_thermostats.update(
             self._registered_thermostats(),
             available_addresses,
+            unavailable_reasons,
         )
 
         if newly_missing or recovered:
@@ -169,9 +166,9 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
     ) -> None:
         address = device["address"]
         message = (
-            f"{device['name']} ({address}) has been absent from three consecutive "
-            "successful MAX! Cube state refreshes. Check its batteries, radio link, "
-            "and pairing.\n\n"
+            f"{device['name']} ({address}) was unavailable in three consecutive "
+            f"successful MAX! Cube state refreshes ({device['reason']}). Check its "
+            "batteries, radio link, and pairing.\n\n"
             f"[Open the maintenance dashboard]({MAINTENANCE_DASHBOARD_URL})"
         )
         try:
