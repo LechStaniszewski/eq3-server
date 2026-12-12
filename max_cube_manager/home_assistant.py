@@ -33,6 +33,10 @@ class SupervisorOptionsError(OSError):
     """Raised when Supervisor cannot persist updated app options."""
 
 
+class HomeAssistantNotificationError(OSError):
+    """Raised when Home Assistant cannot create a persistent notification."""
+
+
 def persist_cube_host(host: str, token: str | None = None) -> None:
     token = token or os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -85,6 +89,35 @@ def persist_cube_host(host: str, token: str | None = None) -> None:
         raise SupervisorOptionsError(f"Could not persist the Cube address: {exc}") from exc
 
     _LOGGER.info("Saved discovered MAX! Cube address %s to Supervisor app options", host)
+
+
+def notify_auto_mode_failure(error: BaseException, token: str | None = None) -> None:
+    token = token or os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        raise HomeAssistantNotificationError(
+            "SUPERVISOR_TOKEN is unavailable; cannot notify Home Assistant"
+        )
+
+    request = Request(
+        "http://supervisor/core/api/services/persistent_notification/create",
+        data=json.dumps({
+            "title": "MAX! Cube Auto mode reset failed",
+            "message": f"The scheduled Auto-mode reset failed: {error}",
+            "notification_id": "max_cube_manager_auto_mode_failure",
+        }).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=5):
+            pass
+    except (OSError, TimeoutError, URLError) as exc:
+        raise HomeAssistantNotificationError(
+            f"Could not create a Home Assistant notification: {exc}"
+        ) from exc
 
 
 def build_web_args(options: Dict[str, Any]) -> List[str]:
@@ -221,6 +254,7 @@ def main() -> int:
         on_internal_api_ready=publish_discovery,
         addon_slug=fetch_addon_slug(),
         on_cube_host_changed=persist_cube_host,
+        on_auto_mode_failure=notify_auto_mode_failure,
     )
 
 

@@ -2,7 +2,12 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from .home_assistant import build_web_args, persist_cube_host, publish_discovery
+from .home_assistant import (
+    build_web_args,
+    notify_auto_mode_failure,
+    persist_cube_host,
+    publish_discovery,
+)
 
 
 class HomeAssistantAppTests(unittest.TestCase):
@@ -93,6 +98,36 @@ class HomeAssistantAppTests(unittest.TestCase):
             {
                 "service": "max_cube_manager",
                 "config": {"host": "max-cube-manager-app", "port": 62910},
+            },
+        )
+
+    def test_auto_mode_failure_creates_persistent_notification(self):
+        response = MagicMock()
+        with patch(
+            "max_cube_manager.home_assistant.urlopen",
+            return_value=response,
+        ) as urlopen:
+            notify_auto_mode_failure(
+                RuntimeError("Mode change partially applied to 19EF41"),
+                token="supervisor-token",
+            )
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://supervisor/core/api/services/persistent_notification/create",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer supervisor-token")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            json.loads(request.data),
+            {
+                "title": "MAX! Cube Auto mode reset failed",
+                "message": (
+                    "The scheduled Auto-mode reset failed: "
+                    "Mode change partially applied to 19EF41"
+                ),
+                "notification_id": "max_cube_manager_auto_mode_failure",
             },
         )
 

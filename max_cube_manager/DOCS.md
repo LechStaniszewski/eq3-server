@@ -18,7 +18,9 @@ on the next operation.
 3. Keep **MAX! Cube port** at `62910` unless the Cube uses a different port.
 4. **Automatically restore Auto mode** is enabled by default. It switches
    thermostats left in Manual mode back to Auto at the configured interval
-   (default: one hour). Disable it to keep thermostats in Manual mode.
+   (default: one hour). A failed or partially applied reset creates a Home
+   Assistant persistent notification. Disable it to keep thermostats in Manual
+   mode.
 5. Optionally enable **Debug logging** to include HTTP request metadata and
    MAX! Cube operation timings and error details in the app log.
 6. Optionally enable **Sync thermostat names from MAX! Cube** to make Cube
@@ -73,7 +75,7 @@ keeps one TCP connection open and refreshes status over it; **Ad hoc** opens
 and closes a connection for each operation. The change applies immediately
 and requires app version 0.1.39 or newer.
 
-Climate entity names use `room_name_device_name`; when the Cube thermostat name
+Climate entity names use `room_name device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync
 also overwrites custom Home Assistant device and entity names when the Cube
 names change, and updates the climate entity ID to match the room/device name.

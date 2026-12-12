@@ -445,6 +445,20 @@ class HourlyAutoModeJobTests(unittest.TestCase):
         self.assertEqual(cube.snapshot_count, 1)
         wait.assert_not_called()
 
+    def test_hourly_job_notifies_home_assistant_when_mode_change_partially_fails(self):
+        failure = CubeError("Mode change partially applied to 19EF41; failed for 1A6878")
+        server = SimpleNamespace(
+            report_cube_error=lambda _error: None,
+            on_auto_mode_failure=unittest.mock.Mock(),
+        )
+        job = HourlyAutoModeJob(server, enabled=True, interval_seconds=3600)
+        job._switch_all_to_auto = unittest.mock.Mock(side_effect=failure)
+
+        with patch.object(job._stop, "wait", side_effect=[False, True]):
+            job._run()
+
+        server.on_auto_mode_failure.assert_called_once_with(failure)
+
     def test_web_ui_includes_schedule_copy_controls(self):
         from .max_web import PAGE
 

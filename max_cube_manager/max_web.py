@@ -98,6 +98,14 @@ class HourlyAutoModeJob:
             except (CubeError, OSError) as exc:
                 self.server.report_cube_error(exc)
                 _LOGGER.exception("Hourly Auto mode job failed")
+                notify = getattr(self.server, "on_auto_mode_failure", None)
+                if notify is not None:
+                    try:
+                        notify(exc)
+                    except OSError:
+                        _LOGGER.exception(
+                            "Could not notify Home Assistant about the Auto mode failure"
+                        )
 
 
 class CubeAutoDiscoveryJob:
@@ -334,6 +342,7 @@ class CubeWebServer(ThreadingHTTPServer):
         debug: bool = False,
         auto_mode_enabled: bool = True,
         auto_mode_interval_seconds: int = AUTO_MODE_INTERVAL_SECONDS,
+        on_auto_mode_failure: Callable[[BaseException], None] | None = None,
     ) -> None:
         super().__init__(address, handler)
         self.cube_host = cube_host
@@ -348,6 +357,7 @@ class CubeWebServer(ThreadingHTTPServer):
         self.sync_thermostat_names = False
         self.auto_mode_enabled = auto_mode_enabled
         self.auto_mode_interval_seconds = auto_mode_interval_seconds
+        self.on_auto_mode_failure = on_auto_mode_failure
         self.auto_mode_job: HourlyAutoModeJob | None = None
         self.auto_discovery_job: CubeAutoDiscoveryJob | None = None
 
@@ -685,6 +695,7 @@ def main(
     on_internal_api_ready: Callable[[], None] | None = None,
     addon_slug: str | None = None,
     on_cube_host_changed: Callable[[str], None] | None = None,
+    on_auto_mode_failure: Callable[[BaseException], None] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description="Run the MAX! Cube web interface.")
     parser.add_argument(
@@ -736,6 +747,7 @@ def main(
             debug=args.debug,
             auto_mode_enabled=not args.disable_auto_mode,
             auto_mode_interval_seconds=args.auto_mode_interval_hours * 60 * 60,
+            on_auto_mode_failure=on_auto_mode_failure,
         )
         server.addon_slug = addon_slug
         server.sync_thermostat_names = args.sync_thermostat_names

@@ -19,4 +19,4 @@ def thermostat_names(
         return device_name, device_name
     if room_name.casefold() == device_name.casefold():
         return device_name, room_name
-    return device_name, f"{room_name}_{device_name}"
+    return device_name, f"{room_name} {device_name}"
