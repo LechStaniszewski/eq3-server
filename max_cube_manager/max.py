@@ -60,6 +60,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=62910, help="MAX! Cube TCP port")
     parser.add_argument("--discover", action="store_true", help="Discover a MAX! Cube on the local network")
     parser.add_argument("--list", action="store_true", help="List rooms and thermostats")
+    parser.add_argument(
+        "--short-list",
+        action="store_true",
+        help="List room and thermostat names with addresses usable by --read",
+    )
     parser.add_argument("--read", metavar="ADDRESS", help="Read thermostat parameters")
     parser.add_argument("--set-schedule", metavar="ADDRESS", help="Set a thermostat's weekly schedule")
     parser.add_argument("--schedule", help="Schedule, e.g. 'Mo 06:00=17.5,22:00=19.0; Tu 06:00=18.0'")
@@ -75,6 +80,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 with CubeClient(args.host, args.port) as cube:
                     host, info = cube.host, cube.info
             _print_json({"cubes": [{"host": host, "port": args.port, **info}]})
+            return 0
+
+        if args.short_list:
+            with CubeClient(args.host, args.port) as cube:
+                snapshot = cube.snapshot()
+                room_names = {
+                    room["id"]: room["name"]
+                    for room in snapshot["rooms"]
+                }
+                _print_json([
+                    {
+                        "room_name": room_names.get(device.get("room_id")),
+                        "room_id": device.get("room_id"),
+                        "thermostat_name": device.get("name"),
+                        "address": device.get("address"),
+                    }
+                    for device in snapshot["thermostats"]
+                ])
             return 0
 
         if args.list:

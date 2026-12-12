@@ -177,10 +177,12 @@ async def async_setup_entry(
         if new_addresses:
             known_addresses.update(new_addresses)
             async_add_entities(
-                [
-                    MaxCubeValvePositionSensor(coordinator, address)
-                    for address in sorted(new_addresses)
-                ]
+                entity
+                for address in sorted(new_addresses)
+                for entity in (
+                    MaxCubeValvePositionSensor(coordinator, address),
+                    MaxCubeThermostatModeSensor(coordinator, address),
+                )
             )
 
     add_new_valve_sensors()
@@ -265,3 +267,43 @@ class MaxCubeValvePositionSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEn
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
         return None
+
+
+class MaxCubeThermostatModeSensor(CoordinatorEntity[MaxCubeCoordinator], SensorEntity):
+    """Report a thermostat's current operating mode."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["auto", "manual", "vacation", "boost"]
+    _attr_translation_key = "thermostat_mode"
+
+    def __init__(self, coordinator: MaxCubeCoordinator, address: str) -> None:
+        super().__init__(coordinator)
+        self._address = address
+        self._attr_unique_id = f"{coordinator.serial}_{address}_mode"
+
+    @property
+    def _device(self) -> dict[str, Any] | None:
+        return _thermostats(self.coordinator).get(self._address)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._device is not None
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        device = self._device or {}
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"{self.coordinator.serial}_{self._address}")},
+            name=device.get("name") or device.get("serial") or self._address,
+            manufacturer="eQ-3",
+            model=device.get("type"),
+            serial_number=device.get("serial"),
+            via_device_id=self.coordinator.cube_device_id,
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        status = (self._device or {}).get("status")
+        mode = status.get("mode") if isinstance(status, dict) else None
+        return mode if mode in self._attr_options else None

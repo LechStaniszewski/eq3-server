@@ -39,10 +39,23 @@ The command-line interface can also be run with:
 
 ```sh
 python3 -m max_cube_manager.max --discover
+python3 -m max_cube_manager.max --short-list
 ```
+
+`--short-list` prints each thermostat's room name and ID, thermostat name,
+and address. Pass an address to `--read` to inspect that thermostat:
+
+```sh
+python3 -m max_cube_manager.max --read 1A6878
+```
+
+The `--read` status includes `battery_low` (low-battery flag, not a numeric
+percentage or voltage), `panel_locked`, `device_error`, and `link_error`.
+`mode` is the current operating mode; `device_error` is a generic flag and
+does not identify the specific F1-F6 error code.
 
 Run the tests from the repository root with:
 
 ```sh
-python3 -m unittest -v max_cube_manager.test_maxcube max_cube_manager.test_max_web max_cube_manager.test_home_assistant max_cube_manager.test_cube_api
+python3 -m unittest -v max_cube_manager.test_max_cli max_cube_manager.test_maxcube max_cube_manager.test_max_web max_cube_manager.test_home_assistant max_cube_manager.test_cube_api
 ```

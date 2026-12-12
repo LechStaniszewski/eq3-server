@@ -162,7 +162,7 @@ class CubeStatusTests(unittest.TestCase):
     def test_status_parses_target_and_marks_unreported_radiator_temperature(self):
         cube = MemoryCubeClient()
         cube.devices["19EF41"] = {"address": "19EF41", "type_code": 2}
-        record = bytes.fromhex("19ef410112390f2f000000")
+        record = bytes.fromhex("19ef410112190f2f000000")
 
         cube._parse_status(base64.b64encode(bytes([len(record)]) + record))
 
@@ -170,7 +170,25 @@ class CubeStatusTests(unittest.TestCase):
         self.assertEqual(status["target_temperature"], 23.5)
         self.assertEqual(status["mode"], "manual")
         self.assertEqual(status["valve_position"], 15)
+        self.assertFalse(status["device_error"])
+        self.assertFalse(status["panel_locked"])
+        self.assertFalse(status["link_error"])
+        self.assertFalse(status["battery_low"])
         self.assertIsNone(status["current_temperature"])
+
+    def test_status_reports_error_lock_link_and_battery_flags(self):
+        cube = MemoryCubeClient()
+        cube.devices["19EF41"] = {"address": "19EF41", "type_code": 2}
+        record = bytes.fromhex("19ef41011af90f2f000000")
+
+        cube._parse_status(base64.b64encode(bytes([len(record)]) + record))
+
+        status = cube.devices["19EF41"]["status"]
+        self.assertEqual(status["mode"], "manual")
+        self.assertTrue(status["device_error"])
+        self.assertTrue(status["panel_locked"])
+        self.assertTrue(status["link_error"])
+        self.assertTrue(status["battery_low"])
 
     def test_status_parses_measured_temperature_when_present(self):
         cube = MemoryCubeClient()

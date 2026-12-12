@@ -1,5 +1,30 @@
 {
   "entity": {
+    "binary_sensor": {
+      "battery_low": {
+        "name": "Low battery"
+      },
+      "device_error": {
+        "name": "Thermostat error"
+      },
+      "panel_locked": {
+        "name": "Panel locked"
+      },
+      "radio_link": {
+        "name": "Radio link"
+      }
+    },
+    "sensor": {
+      "thermostat_mode": {
+        "name": "Mode",
+        "state": {
+          "auto": "Auto",
+          "boost": "Boost",
+          "manual": "Manual",
+          "vacation": "Vacation"
+        }
+      }
+    },
     "select": {
       "connection_mode": {
         "name": "Connection mode",

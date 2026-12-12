@@ -401,13 +401,17 @@ class CubeClient:
             record = data[offset + 1:end]
             address = _format_address(record[:3])
             device = self.devices.setdefault(address, {"address": address})
-            flags = int.from_bytes(record[4:6], "big")
+            status_byte_1, status_byte_2 = record[4:6]
             raw_setpoint = record[7]
-            mode_code = flags & 0x03
+            mode_code = status_byte_2 & 0x03
             status: Dict[str, Any] = {
                 "mode": MODE_MAP[mode_code],
                 "target_temperature": (raw_setpoint & 0x7F) / 2.0,
                 "valve_position": record[6],
+                "device_error": bool(status_byte_1 & 0x08),
+                "panel_locked": bool(status_byte_2 & 0x20),
+                "link_error": bool(status_byte_2 & 0x40),
+                "battery_low": bool(status_byte_2 & 0x80),
                 "current_temperature": None,
             }
             device_type = device.get("type_code")
