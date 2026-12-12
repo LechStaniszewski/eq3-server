@@ -68,6 +68,15 @@ class CubeMetadataTests(unittest.TestCase):
         self.assertEqual(cube.sent[0], b"n:")
         self.assertTrue(cube.sent[1].startswith(b"m:"))
 
+    def test_pair_thermostat_reports_decoded_size_of_incomplete_response(self):
+        cube = MemoryCubeClient()
+        cube._wait_for = Mock(return_value=base64.b64encode(bytes(14)))
+
+        with self.assertRaisesRegex(CubeError, "14 decoded bytes; expected at least 15"):
+            cube.pair_thermostat(0)
+
+        self.assertEqual(cube.sent, [b"n:"])
+
 
 class CubeMessageTests(unittest.TestCase):
     def test_exchange_message_sends_one_crlf_line_and_returns_reply(self):

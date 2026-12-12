@@ -811,7 +811,11 @@ class CubeClient:
         except base64.binascii.Error as exc:
             raise CubeError("Malformed thermostat pairing response") from exc
         if len(response) < 15:
-            raise CubeError("Thermostat pairing response is too short")
+            raise CubeError(
+                "Cube returned incomplete thermostat pairing data "
+                f"({len(response)} decoded bytes; expected at least 15). "
+                "Check that the thermostat is in pairing mode and within range."
+            )
         device_type = response[0]
         address = _format_address(response[1:4])
         serial = response[4:14].decode("utf-8", errors="replace").rstrip("\x00* ")
