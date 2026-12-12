@@ -1,11 +1,13 @@
 import base64
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, call, patch
 
 from .maxcube import (
     CubeClient,
     CubeError,
     DAY_ORDER,
+    _current_schedule_temperature,
     _encode_day_program,
     apply_schedule,
     parse_schedule,
@@ -290,7 +292,7 @@ class SetpointTests(unittest.TestCase):
 
         self.assertEqual(len(cube.sent), 1)
 
-    def test_thermostat_mode_uses_device_address_and_preserves_target(self):
+    def test_manual_thermostat_mode_uses_device_address_and_preserves_target(self):
         cube = MemoryCubeClient()
         cube.rooms[7] = {"id": 7}
         cube.devices["19EF41"] = {
@@ -300,11 +302,88 @@ class SetpointTests(unittest.TestCase):
             "status": {"target_temperature": 23.5},
         }
 
-        result = cube.set_thermostat_mode("19ef41", "auto")
+        result = cube.set_thermostat_mode("19ef41", "manual")
 
-        self.assertEqual(result, {"mode": "auto", "thermostats": ["19EF41"], "address": "19EF41"})
+        self.assertEqual(result, {"mode": "manual", "thermostats": ["19EF41"], "address": "19EF41"})
         packet = base64.b64decode(cube.sent[0][2:])
-        self.assertEqual(packet, bytes.fromhex("00004000000019EF41") + bytes([7, 47]))
+        self.assertEqual(packet, bytes.fromhex("00004000000019EF41") + bytes([7, 111]))
+
+    def test_auto_mode_applies_current_schedule_temperature(self):
+        cube = MemoryCubeClient()
+        cube.rooms[7] = {"id": 7}
+        cube.devices["19EF41"] = {
+            "address": "19EF41",
+            "type_code": 2,
+            "room_id": 7,
+            "status": {"mode": "auto", "target_temperature": 20.0},
+            "schedule": {
+                "Su": [
+                    {"time": 21600, "temperature": 17.0},
+                    {"time": 79200, "temperature": 21.0},
+                    {"time": 86400, "temperature": 17.0},
+                ],
+            },
+        }
+        now = datetime(2026, 12, 13, 0, 7, tzinfo=timezone(timedelta(hours=1)))
+
+        result = cube._set_thermostat_modes(["19EF41"], "auto", now)
+
+        self.assertEqual(result, {"mode": "auto", "thermostats": ["19EF41"]})
+        packet = base64.b64decode(cube.sent[0][2:])
+        self.assertEqual(packet, bytes.fromhex("00004000000019EF41") + bytes([7, 34]))
+
+    def test_current_schedule_temperature_uses_end_time_intervals(self):
+        device = {
+            "address": "19EF41",
+            "schedule": {
+                "Su": [
+                    {"time": 21600, "temperature": 17.0},
+                    {"time": 79200, "temperature": 21.0},
+                    {"time": 86400, "temperature": 17.0},
+                ],
+            },
+        }
+
+        for now, expected in (
+            (datetime(2026, 12, 13, 0, 7), 17.0),
+            (datetime(2026, 12, 13, 6, 0), 21.0),
+            (datetime(2026, 12, 13, 22, 0), 17.0),
+        ):
+            with self.subTest(now=now):
+                self.assertEqual(_current_schedule_temperature(device, now), expected)
+
+    def test_auto_mode_skips_command_when_schedule_target_is_already_active(self):
+        cube = MemoryCubeClient()
+        cube.devices["19EF41"] = {
+            "address": "19EF41",
+            "type_code": 2,
+            "room_id": 0,
+            "status": {"mode": "auto", "target_temperature": 17.0},
+            "schedule": {"Su": [{"time": 86400, "temperature": 17.0}]},
+        }
+
+        result = cube._set_thermostat_modes(
+            ["19EF41"], "auto", datetime(2026, 12, 13, 0, 7)
+        )
+
+        self.assertEqual(result, {"mode": "auto", "thermostats": ["19EF41"]})
+        self.assertEqual(cube.sent, [])
+
+    def test_auto_mode_requires_schedule_instead_of_preserving_old_target(self):
+        cube = MemoryCubeClient()
+        cube.devices["19EF41"] = {
+            "address": "19EF41",
+            "type_code": 2,
+            "room_id": 0,
+            "status": {"mode": "manual", "target_temperature": 20.0},
+        }
+
+        with self.assertRaisesRegex(CubeError, "usable Su schedule"):
+            cube._set_thermostat_modes(
+                ["19EF41"], "auto", datetime(2026, 12, 13, 0, 7)
+            )
+
+        self.assertEqual(cube.sent, [])
 
     def test_room_mode_sends_individual_commands_and_preserves_each_target(self):
         cube = MemoryCubeClient()
@@ -346,12 +425,20 @@ class SetpointTests(unittest.TestCase):
                 "type_code": 2,
                 "room_id": 0,
                 "status": {"target_temperature": 20.0},
+                "schedule": {
+                    day: [{"time": 86400, "temperature": 20.0}]
+                    for day in DAY_ORDER
+                },
             },
             "1A6878": {
                 "address": "1A6878",
                 "type_code": 1,
                 "room_id": 7,
                 "status": {"target_temperature": 22.0},
+                "schedule": {
+                    day: [{"time": 86400, "temperature": 20.0}]
+                    for day in DAY_ORDER
+                },
             },
         }
 

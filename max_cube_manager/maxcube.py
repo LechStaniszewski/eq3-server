@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime
 import math
 import socket
 import struct
@@ -91,6 +92,52 @@ def _decode_address(value: str) -> bytes:
 
 def _format_address(value: bytes) -> str:
     return value.hex().upper()
+
+
+def _current_schedule_temperature(
+    device: Mapping[str, Any],
+    now: datetime,
+) -> float:
+    weekday_names = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+    day = weekday_names[now.weekday()]
+    schedule = device.get("schedule")
+    entries = schedule.get(day) if isinstance(schedule, Mapping) else None
+    address = device.get("address", "unknown")
+    if (
+        not isinstance(entries, Sequence)
+        or isinstance(entries, (str, bytes, bytearray))
+        or not entries
+    ):
+        raise CubeError(
+            f"Cube has not reported a usable {day} schedule for thermostat {address}"
+        )
+
+    current_seconds = now.hour * 3600 + now.minute * 60 + now.second
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise CubeError(
+                f"Cube returned an invalid {day} schedule for thermostat {address}"
+            )
+        end_time = entry.get("time")
+        temperature = entry.get("temperature")
+        if (
+            isinstance(end_time, bool)
+            or not isinstance(end_time, (int, float))
+            or not math.isfinite(end_time)
+            or end_time < 0
+            or end_time > 24 * 60 * 60
+            or end_time % 300
+            or isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(temperature)
+        ):
+            raise CubeError(
+                f"Cube returned an invalid {day} schedule for thermostat {address}"
+            )
+        if end_time > current_seconds:
+            return float(temperature)
+
+    return float(entries[-1]["temperature"])
 
 
 def _encode_day_program(points: Sequence[Tuple[int, float]]) -> bytes:
@@ -752,24 +799,46 @@ class CubeClient:
         ]
         return self._set_thermostat_modes(addresses, mode)
 
-    def _set_thermostat_modes(self, addresses: Sequence[str], mode: str) -> Dict[str, Any]:
+    def _set_thermostat_modes(
+        self,
+        addresses: Sequence[str],
+        mode: str,
+        now: datetime | None = None,
+    ) -> Dict[str, Any]:
         mode_codes = {"auto": 0, "manual": 1}
         if not isinstance(mode, str) or mode not in mode_codes:
             raise CubeError("Thermostat mode must be auto or manual")
 
+        current_time = now or datetime.now().astimezone()
         commands = []
+        already_set = []
         for raw_address in addresses:
             address = raw_address.strip().upper()
             device = self.devices.get(address)
             if device is None or device.get("type_code") not in {1, 2, 3}:
                 raise CubeError(f"Thermostat {address} does not exist")
 
-            target = device.get("status", {}).get("target_temperature")
+            status = device.get("status", {})
+            current_target = status.get("target_temperature")
+            target = (
+                _current_schedule_temperature(device, current_time)
+                if mode == "auto"
+                else current_target
+            )
             if not isinstance(target, (int, float)) or not math.isfinite(target) or target <= 0:
                 raise CubeError(f"Cube has not reported a target temperature for thermostat {address}")
             half_degrees = float(target) * 2
             if not half_degrees.is_integer() or not 0 < half_degrees <= 63:
                 raise CubeError(f"Thermostat {address} target must use 0.5°C increments")
+
+            if (
+                status.get("mode") == mode
+                and isinstance(current_target, (int, float))
+                and not isinstance(current_target, bool)
+                and float(current_target) == float(target)
+            ):
+                already_set.append(address)
+                continue
 
             room_id = int(device.get("room_id", 0))
             if room_id not in self.rooms and room_id != 0:
@@ -783,10 +852,10 @@ class CubeClient:
             )
             commands.append((address, packet, float(target)))
 
-        if not commands:
+        if not commands and not already_set:
             raise CubeError("No thermostats are available for the mode change")
 
-        applied = []
+        applied = list(already_set)
         for address, packet, _ in commands:
             try:
                 self._send_radio_command(packet, f"{mode} mode change for thermostat {address}")

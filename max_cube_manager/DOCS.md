@@ -45,6 +45,8 @@ Debug logging does not include request bodies or raw Cube packets.
 - Rename rooms and thermostats, and move thermostats between rooms.
 - View and edit each thermostat's weekly schedule.
 - View current and target temperatures and adjust a room's target.
+- Selecting Auto immediately applies the active scheduled temperature; Manual
+  retains the current target.
 - Pair thermostats using the Cube's pairing button.
 - Forget a thermostat from its options menu after confirming the action. Its
   Home Assistant entities are not deleted automatically.
