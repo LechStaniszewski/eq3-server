@@ -15,6 +15,9 @@
       }
     },
     "sensor": {
+      "maintenance_devices": {
+        "name": "Devices requiring maintenance"
+      },
       "thermostat_mode": {
         "name": "Mode",
         "state": {

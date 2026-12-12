@@ -9,9 +9,11 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import slugify
 
@@ -21,10 +23,12 @@ from .const import (
     CONNECTION_MODES,
     CUBE_DISCOVERY_RETRY_INTERVAL,
     DOMAIN,
+    MAINTENANCE_DASHBOARD_URL,
     PLATFORMS,
     UPDATE_INTERVAL,
 )
 from .discovery import CubeDiscoveryError, discover_cube
+from .maintenance import MissingThermostatTracker
 from .naming import thermostat_names
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,12 +43,16 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         api: MaxCubeApi,
         serial: str,
         config_entry_id: str,
+        maintenance_store: Store,
+        maintenance_devices: list[dict[str, Any]] | None = None,
     ) -> None:
         self.api = api
         self.serial = serial
         self.config_entry_id = config_entry_id
+        self._maintenance_store = maintenance_store
         self.cube_device_id: str | None = None
         self._last_cube_discovery_attempt: float | None = None
+        self._missing_thermostats = MissingThermostatTracker(maintenance_devices)
         super().__init__(
             hass,
             logger=_LOGGER,
@@ -59,9 +67,13 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             if exc.auto_discover_cube:
                 state = await self._async_discover_cube()
                 if state is not None:
-                    return self._validate_cube_state(state)
+                    state = self._validate_cube_state(state)
+                    await self.async_track_missing_thermostats(state)
+                    return state
             raise UpdateFailed(str(exc)) from exc
-        return self._validate_cube_state(state)
+        state = self._validate_cube_state(state)
+        await self.async_track_missing_thermostats(state)
+        return state
 
     def _validate_cube_state(self, state: dict[str, Any]) -> dict[str, Any]:
         if state["cube"].get("serial") != self.serial:
@@ -80,6 +92,118 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
         if sync_names:
             self.sync_thermostat_names(state)
         return state
+
+    @property
+    def maintenance_devices(self) -> list[dict[str, str]]:
+        return sorted(
+            self._missing_thermostats.devices.values(),
+            key=lambda device: device["address"],
+        )
+
+    def _registered_thermostats(self) -> dict[str, str]:
+        prefix = f"{self.serial}_"
+        device_registry = dr.async_get(self.hass)
+        registered: dict[str, str] = {}
+
+        for entity in er.async_get(self.hass).entities.values():
+            if (
+                entity.domain != "climate"
+                or entity.platform != DOMAIN
+                or entity.config_entry_id != self.config_entry_id
+                or not entity.unique_id.startswith(prefix)
+            ):
+                continue
+
+            address = entity.unique_id[len(prefix):].upper()
+            if len(address) != 6 or any(
+                character not in "0123456789ABCDEF" for character in address
+            ):
+                continue
+
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, f"{self.serial}_{address}"),
+                self.config_entry_id,
+            )
+            device_name = (
+                (device.name_by_user or device.name) if device is not None else None
+            )
+            registered[address] = (
+                device_name
+                or entity.name
+                or getattr(entity, "original_name", None)
+                or address
+            )
+
+        return registered
+
+    async def async_track_missing_thermostats(self, state: dict[str, Any]) -> None:
+        available_addresses = {
+            device["address"].upper()
+            for device in state.get("thermostats", [])
+            if isinstance(device, dict)
+            and device.get("type_code") in {1, 2, 3}
+            and isinstance(device.get("address"), str)
+        }
+        newly_missing, recovered = self._missing_thermostats.update(
+            self._registered_thermostats(),
+            available_addresses,
+        )
+
+        if newly_missing or recovered:
+            try:
+                await self._maintenance_store.async_save(self.maintenance_devices)
+            except (HomeAssistantError, OSError):
+                _LOGGER.exception("Could not save the MAX! thermostat maintenance list")
+
+        for device in newly_missing:
+            await self._async_create_maintenance_notification(device)
+        for address in recovered:
+            await self._async_dismiss_maintenance_notification(address)
+
+    def _maintenance_notification_id(self, address: str) -> str:
+        return f"{DOMAIN}_missing_{self.serial}_{address}"
+
+    async def _async_create_maintenance_notification(
+        self,
+        device: dict[str, str],
+    ) -> None:
+        address = device["address"]
+        message = (
+            f"{device['name']} ({address}) has been absent from three consecutive "
+            "successful MAX! Cube state refreshes. Check its batteries, radio link, "
+            "and pairing.\n\n"
+            f"[Open the maintenance dashboard]({MAINTENANCE_DASHBOARD_URL})"
+        )
+        try:
+            await self.hass.services.async_call(
+                "persistent_notification",
+                "create",
+                {
+                    "title": "MAX! thermostat requires maintenance",
+                    "message": message,
+                    "notification_id": self._maintenance_notification_id(address),
+                },
+                blocking=True,
+            )
+        except HomeAssistantError:
+            _LOGGER.exception(
+                "Could not create maintenance notification for thermostat %s",
+                address,
+            )
+
+    async def _async_dismiss_maintenance_notification(self, address: str) -> None:
+        try:
+            await self.hass.services.async_call(
+                "persistent_notification",
+                "dismiss",
+                {"notification_id": self._maintenance_notification_id(address)},
+                blocking=True,
+            )
+        except HomeAssistantError:
+            _LOGGER.exception(
+                "Could not dismiss maintenance notification for thermostat %s",
+                address,
+            )
 
     async def _async_discover_cube(self) -> dict[str, Any] | None:
         now = time.monotonic()
@@ -270,11 +394,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data["host"],
         entry.data.get("port", 62910),
     )
+    maintenance_store = Store(
+        hass,
+        1,
+        f"{DOMAIN}_{entry.entry_id}_maintenance",
+    )
+    try:
+        maintenance_devices = await maintenance_store.async_load()
+    except (HomeAssistantError, OSError):
+        _LOGGER.exception("Could not load the MAX! thermostat maintenance list")
+        maintenance_devices = None
+    if maintenance_devices is not None and not isinstance(maintenance_devices, list):
+        _LOGGER.warning("Stored MAX! thermostat maintenance list is invalid")
+        maintenance_devices = None
+
     coordinator = MaxCubeCoordinator(
         hass,
         api,
         entry.data["serial"],
         entry.entry_id,
+        maintenance_store,
+        maintenance_devices,
     )
     await coordinator.async_config_entry_first_refresh()
     cube_device = dr.async_get(hass).async_get_or_create(

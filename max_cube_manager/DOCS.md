@@ -75,6 +75,13 @@ keeps one TCP connection open and refreshes status over it; **Ad hoc** opens
 and closes a connection for each operation. The change applies immediately
 and requires app version 0.1.39 or newer.
 
+The Cube device also has a **Devices requiring maintenance** diagnostic sensor.
+Its state is the number of registered thermostats missing from three
+consecutive successful status refreshes; its `devices` attribute lists their
+names and addresses. The list persists across restarts. A persistent
+notification links to the maintenance dashboard when a thermostat meets this
+threshold and is dismissed when it returns.
+
 Climate entity names use `room_name device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync
 also overwrites custom Home Assistant device and entity names when the Cube

@@ -167,7 +167,10 @@ async def async_setup_entry(
 ) -> None:
     coordinator: MaxCubeCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
-        MaxCubeSensor(coordinator, description) for description in CUBE_SENSORS
+        [
+            *(MaxCubeSensor(coordinator, description) for description in CUBE_SENSORS),
+            MaxCubeMaintenanceDevicesSensor(coordinator),
+        ]
     )
     known_addresses: set[str] = set()
 
@@ -307,3 +310,41 @@ class MaxCubeThermostatModeSensor(CoordinatorEntity[MaxCubeCoordinator], SensorE
         status = (self._device or {}).get("status")
         mode = status.get("mode") if isinstance(status, dict) else None
         return mode if mode in self._attr_options else None
+
+
+class MaxCubeMaintenanceDevicesSensor(
+    CoordinatorEntity[MaxCubeCoordinator],
+    SensorEntity,
+):
+    """List previously registered thermostats requiring maintenance."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "maintenance_devices"
+    _attr_native_unit_of_measurement = "devices"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:tools"
+
+    def __init__(self, coordinator: MaxCubeCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.serial}_maintenance_devices"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        cube = (self.coordinator.data or {}).get("cube") or {}
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.serial)},
+            name=f"MAX! Cube {self.coordinator.serial}",
+            manufacturer="eQ-3",
+            model="MAX! Cube LAN Gateway",
+            serial_number=self.coordinator.serial,
+            sw_version=cube.get("firmware"),
+        )
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.maintenance_devices)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"devices": self.coordinator.maintenance_devices}
