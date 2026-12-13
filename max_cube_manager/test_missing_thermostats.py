@@ -18,6 +18,7 @@ if _TRACKER_SPEC is None or _TRACKER_SPEC.loader is None:
 _TRACKER_MODULE = importlib.util.module_from_spec(_TRACKER_SPEC)
 _TRACKER_SPEC.loader.exec_module(_TRACKER_MODULE)
 MissingThermostatTracker = _TRACKER_MODULE.MissingThermostatTracker
+thermostat_error_state = _TRACKER_MODULE.thermostat_error_state
 thermostat_availability = _TRACKER_MODULE.thermostat_availability
 
 
@@ -123,3 +124,41 @@ class MissingThermostatTrackerTests(unittest.TestCase):
 
         self.assertEqual(available, {"1A6878"})
         self.assertEqual(reasons, {})
+
+    def test_missing_thermostat_is_a_problem_after_maintenance_confirmation(self):
+        tracker = MissingThermostatTracker()
+        registered = {"1A6878": "okno lewe"}
+
+        for _ in range(2):
+            tracker.update(registered, set())
+            self.assertIsNone(
+                thermostat_error_state(None, "1A6878", list(tracker.devices.values()))
+            )
+
+        tracker.update(registered, set())
+        self.assertIs(
+            thermostat_error_state(
+                None,
+                "1a6878",
+                list(tracker.devices.values()),
+            ),
+            True,
+        )
+
+    def test_present_thermostat_error_uses_cube_status_flag(self):
+        self.assertIs(
+            thermostat_error_state(
+                {"status": {"device_error": True}},
+                "1A6878",
+                [],
+            ),
+            True,
+        )
+        self.assertIs(
+            thermostat_error_state(
+                {"status": {"device_error": False}},
+                "1A6878",
+                [],
+            ),
+            False,
+        )

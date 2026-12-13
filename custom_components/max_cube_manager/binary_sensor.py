@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import MaxCubeCoordinator
 from .const import DOMAIN
+from .maintenance import thermostat_error_state
 
 
 def _thermostats(coordinator: MaxCubeCoordinator) -> dict[str, dict[str, Any]]:
@@ -79,14 +80,20 @@ async def async_setup_entry(
 ) -> None:
     coordinator: MaxCubeCoordinator = hass.data[DOMAIN][entry.entry_id]
     known_addresses: set[str] = set()
+    registered_thermostats = coordinator.registered_thermostats()
 
     def add_new_status_sensors() -> None:
         devices = _thermostats(coordinator)
-        new_addresses = set(devices) - known_addresses
+        new_addresses = (set(devices) | set(registered_thermostats)) - known_addresses
         if new_addresses:
             known_addresses.update(new_addresses)
             async_add_entities(
-                MaxCubeThermostatBinarySensor(coordinator, address, description)
+                MaxCubeThermostatBinarySensor(
+                    coordinator,
+                    address,
+                    description,
+                    registered_thermostats.get(address),
+                )
                 for address in sorted(new_addresses)
                 for description in THERMOSTAT_BINARY_SENSORS
             )
@@ -109,10 +116,12 @@ class MaxCubeThermostatBinarySensor(
         coordinator: MaxCubeCoordinator,
         address: str,
         description: MaxCubeThermostatBinarySensorDescription,
+        registered_name: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._address = address
         self.entity_description = description
+        self._registered_name = registered_name
         self._attr_unique_id = f"{coordinator.serial}_{address}_{description.key}"
 
     @property
@@ -121,14 +130,30 @@ class MaxCubeThermostatBinarySensor(
 
     @property
     def available(self) -> bool:
-        return super().available and self._device is not None
+        return super().available and (
+            self._device is not None
+            or (
+                self.entity_description.status_key == "device_error"
+                and thermostat_error_state(
+                    None,
+                    self._address,
+                    self.coordinator.maintenance_devices,
+                )
+                is True
+            )
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
         device = self._device or {}
         return DeviceInfo(
             identifiers={(DOMAIN, f"{self.coordinator.serial}_{self._address}")},
-            name=device.get("name") or device.get("serial") or self._address,
+            name=(
+                device.get("name")
+                or device.get("serial")
+                or self._registered_name
+                or self._address
+            ),
             manufacturer="eQ-3",
             model=device.get("type"),
             serial_number=device.get("serial"),
@@ -137,6 +162,13 @@ class MaxCubeThermostatBinarySensor(
 
     @property
     def is_on(self) -> bool | None:
+        if self.entity_description.status_key == "device_error":
+            return thermostat_error_state(
+                self._device,
+                self._address,
+                self.coordinator.maintenance_devices,
+            )
+
         status = (self._device or {}).get("status")
         value = status.get(self.entity_description.status_key) if isinstance(status, dict) else None
         if not isinstance(value, bool):

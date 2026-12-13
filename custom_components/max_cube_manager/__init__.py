@@ -100,7 +100,7 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             key=lambda device: device["address"],
         )
 
-    def _registered_thermostats(self) -> dict[str, str]:
+    def registered_thermostats(self) -> dict[str, str]:
         prefix = f"{self.serial}_"
         device_registry = dr.async_get(self.hass)
         registered: dict[str, str] = {}
@@ -141,7 +141,7 @@ class MaxCubeCoordinator(DataUpdateCoordinator[dict]):
             state.get("thermostats", [])
         )
         newly_missing, recovered = self._missing_thermostats.update(
-            self._registered_thermostats(),
+            self.registered_thermostats(),
             available_addresses,
             unavailable_reasons,
         )

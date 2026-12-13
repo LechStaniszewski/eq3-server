@@ -86,7 +86,9 @@ radio-link error in, three consecutive successful status refreshes; its
 across restarts. A persistent notification links to the maintenance dashboard
 when a thermostat meets this threshold and is dismissed when it returns. The
 sensor is attached to the Cube gateway device; add it to a card on the
-maintenance dashboard to display the list there.
+maintenance dashboard to display the list there. Once a missing thermostat
+meets that threshold, its **Thermostat error** binary sensor turns on and
+remains available until the thermostat returns.
 
 Climate entity names use `room_name device_name`; when the Cube thermostat name
 matches its room name, the entity name uses only `room_name`. Enabling name sync

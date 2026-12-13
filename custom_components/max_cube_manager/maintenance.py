@@ -31,6 +31,26 @@ def thermostat_availability(
     return available_addresses, unavailable_reasons
 
 
+def thermostat_error_state(
+    device: dict[str, Any] | None,
+    address: str,
+    maintenance_devices: list[dict[str, Any]],
+) -> bool | None:
+    if device is None:
+        normalized_address = address.upper()
+        if any(
+            item["address"].upper() == normalized_address
+            for item in maintenance_devices
+            if isinstance(item, dict) and isinstance(item.get("address"), str)
+        ):
+            return True
+        return None
+
+    status = device.get("status")
+    value = status.get("device_error") if isinstance(status, dict) else None
+    return value if isinstance(value, bool) else None
+
+
 class MissingThermostatTracker:
     def __init__(
         self,
